@@ -36,8 +36,13 @@ Reminders whose time had already passed when a todo (or its new due date) was fi
 skipped, not sent late - a backlog would otherwise arrive as a burst. If a run finds several due at
 once it sends only the nearest one.
 
-Done adds status:done to the todo in Loom (keeping todo, Loom's convention). That and dismissing an
-agent's message are the only writes this process makes there, so jot itself still never touches Loom.
+Done adds status:done to the todo in Loom (keeping todo, Loom's convention). That, dismissing an
+agent's message and replying to one are the only writes this process makes there, so jot itself
+still never touches Loom.
+
+REPLIES. Replying to a message appends "you: <reply>" to the jot's text, the same convention as
+the dashboard's reply to triage, and swaps notify for notify:seen plus "replied". An agent looks
+for jots tagged replied; once it has acted on the reply it removes that tag.
 
 Snooze holds every reminder for that todo until the snooze ends, then sends one. It never moves the
 due date; that is the dashboard's snooze, and the two are deliberately different things. Mute stops
@@ -77,6 +82,9 @@ NOTE_SEEN = "notify:seen"
 NOTE_BURST = 3           # more new messages than this in one run become one push
 MAX_NOTES = 30           # listed on the page, newest first
 NOTE_CHARS = 600         # of a message's text on the page; the push itself carries less
+REPLY_TAG = "replied"    # the human answered; an agent removes it once it has acted
+REPLY_CHARS = 1000       # longest reply kept; the page stops at the same length
+MAX_REPLIES = 50         # recent replies kept in state.json for jotdispatch
 
 DUE_RE = re.compile(r"^due:(\d{4})-(\d{2})-(\d{2})(?:t(\d{2}):(\d{2}))?$")
 B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
@@ -272,32 +280,59 @@ def mark_done(loom_url, tid):
           if "todo" in tags and "status:done" not in tags else None)
 
 
+def seen_tags(tags):
+    return [t for t in tags if t not in (NOTE_TAG, NOTE_SEEN)] + [NOTE_SEEN]
+
+
 def mark_seen(loom_url, tid):
     """Dismiss an agent's message: notify becomes notify:seen. Only for an id known to carry notify."""
-    retag(loom_url, tid, lambda tags: [t for t in tags if t not in (NOTE_TAG, NOTE_SEEN)] + [NOTE_SEEN]
-          if NOTE_TAG in tags else None)
+    retag(loom_url, tid, lambda tags: seen_tags(tags) if NOTE_TAG in tags else None)
+
+
+def add_reply(loom_url, tid, reply):
+    """Answer an agent's message: "you: <reply>" goes under its text, and notify becomes notify:seen
+    plus replied. Signed as the user, so the history shows who answered."""
+    def change(j):
+        tags = j.get("tags") or []
+        if NOTE_TAG not in tags:
+            return None
+        tags = seen_tags(tags)
+        if REPLY_TAG not in tags:
+            tags.append(REPLY_TAG)
+        text = (j.get("text") or "").rstrip()
+        return {"text": text + "\n\nyou: " + reply, "tags": tags, "editor": "user"}
+    edit(loom_url, tid, change)
 
 
 def retag(loom_url, tid, change):
-    """Replace a jot's tags with change(tags); None leaves it alone. Guarded by expect_updated, so a
-    concurrent edit is reported, not overwritten."""
+    """Replace a jot's tags with change(tags); None leaves it alone."""
+    def fields(j):
+        tags = change(j.get("tags") or [])
+        return None if tags is None else {"tags": tags}
+    edit(loom_url, tid, fields)
+
+
+def edit(loom_url, tid, change):
+    """PATCH a jot with change(jot), a dict of the fields to replace; None leaves it alone. Guarded by
+    expect_updated, so a concurrent edit is reported, not overwritten."""
     base = loom_url.rstrip("/")
     with urllib.request.urlopen(f"{base}/jots/{tid}", timeout=10) as r:
         j = json.load(r)
-    tags = change(j.get("tags") or [])
-    if tags is None:
+    body = change(j)
+    if body is None:
         return
     expect = j.get("updated") or j["id"]
     req = urllib.request.Request(f"{base}/jots/{tid}?expect_updated={expect}", method="PATCH",
-                                 data=json.dumps({"tags": tags}).encode(),
+                                 data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10):
         pass
 
 
 def take_actions(notify_dir, state, open_ids, now, loom_url=None, note_ids=()):
-    """Apply snooze/mute/done/seen lines posted through jot. Every field is validated here.
-    Returns (ids marked done, message ids dismissed), so the caller can drop them from this run."""
+    """Apply snooze/mute/done/seen/reply lines posted through jot. Every field is validated here.
+    Returns (ids marked done, message ids dismissed or answered), so the caller can drop them from
+    this run."""
     done, seen = set(), set()
     state.pop("test_requested", None)
     path = os.path.join(notify_dir, "actions.jsonl")
@@ -326,13 +361,21 @@ def take_actions(notify_dir, state, open_ids, now, loom_url=None, note_ids=()):
             continue
         if not isinstance(tid, int) or isinstance(tid, bool):
             continue
-        if action == "seen":
+        if action in ("seen", "reply"):
+            reply = a.get("text")
+            if action == "reply" and not (isinstance(reply, str) and reply.strip()):
+                continue
             if loom_url and tid in note_ids and tid not in seen:
                 try:
-                    mark_seen(loom_url, tid)
+                    if action == "seen":
+                        mark_seen(loom_url, tid)
+                    else:
+                        add_reply(loom_url, tid, reply.strip()[:REPLY_CHARS])
+                        # jotdispatch starts an agent for each of these; only replies made here count
+                        state["replies"] = (state.get("replies", []) + [{"id": tid, "at": int(now)}])[-MAX_REPLIES:]
                     seen.add(tid)
                 except (OSError, ValueError, KeyError) as e:
-                    log(f"jotnotify: could not dismiss {tid}: {e}")
+                    log(f"jotnotify: could not {'dismiss' if action == 'seen' else 'reply to'} {tid}: {e}")
             continue
         if tid not in open_ids:
             continue

@@ -283,7 +283,7 @@ namespace
     }
 
     constexpr size_t kMaxSubscriptionBytes = 4 * 1024;
-    constexpr size_t kMaxActionBytes       = 1024;
+    constexpr size_t kMaxActionBytes       = 4 * 1024;   // a reply: 1000 characters, up to 3 bytes each
 
     // The byte-level checks every body here gets, against a per-route size cap. Null means fine.
     const char* BodyProblem(const std::string& sBody, size_t nCap)
@@ -303,7 +303,7 @@ namespace
     //                         and the messages agents sent to the phone
     //   PUT    /jot/push      this phone's push subscription, one slot, last write wins
     //   DELETE /jot/push      turn reminders off
-    //   POST   /jot/remind    {"id":N,"action":"snooze"|"mute"|"unmute"|"done"|"seen",...}, one line appended
+    //   POST   /jot/remind    {"id":N,"action":"snooze"|"mute"|"unmute"|"done"|"seen"|"reply",...}, one line appended
     crow::response HandleNotify(const crow::request& req, const std::string& sDir, std::mutex& mtx)
     {
         if (req.url == "/jot/upcoming")

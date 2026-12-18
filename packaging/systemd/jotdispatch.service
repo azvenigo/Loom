@@ -1,0 +1,35 @@
+# jotdispatch - starts a Claude Code agent when the user replies to a jot from the phone.
+# See notify/jotdispatch.py. Uses jotnotify's venv (standard library only) and alex's Claude login.
+#
+# Setup, once:
+#   python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > ~/.config/loom/agent-runner.token
+#   chmod 600 ~/.config/loom/agent-runner.token   # same token on each agentrunner machine
+#   sudo cp packaging/systemd/jotdispatch.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now jotdispatch
+#
+# Not sandboxed like jotnotify: its agents need the user's home and tools. NoNewPrivileges keeps
+# them from sudo. Restarting this kills a running agent (its jot is left tagged agent:working).
+[Unit]
+Description=jotdispatch - agents for phone replies to Loom jots
+After=network-online.target loom.service jot.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=alex
+Group=alex
+Environment=PATH=/home/alex/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/alex/.local/share/jotnotify/venv/bin/python /home/alex/dev/git/Loom/notify/jotdispatch.py \
+    --loom=http://192.168.1.112:7700 \
+    --claude=/home/alex/.npm-global/bin/claude \
+    --local-name=azzorin \
+    --notes-file=/home/alex/.config/loom/agent-notes.txt \
+    --runner=zserver=http://192.168.1.30:7712 \
+    --runner-token-file=/home/alex/.config/loom/agent-runner.token \
+    --gpu-runner=zserver
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

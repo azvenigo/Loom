@@ -209,6 +209,32 @@ class Run(unittest.TestCase):
             got = json.loads(u.call_args_list[1][0][0].data)
         self.assertEqual(got, {"tags": ["todo", "notify:seen"]})
 
+    def test_reply_appends_and_tags_replied(self):
+        with mock.patch.object(jn.urllib.request, "urlopen") as u:
+            u.return_value.__enter__.return_value.read.return_value = \
+                b'{"id": 7, "text": "which branch?\\n", "tags": ["todo", "notify"]}'
+            jn.add_reply("http://x", 7, "the release one")
+            got = json.loads(u.call_args_list[1][0][0].data)
+        self.assertEqual(got, {"text": "which branch?\n\nyou: the release one",
+                               "tags": ["todo", "notify:seen", "replied"], "editor": "user"})
+
+    def test_reply_needs_text_and_a_message(self):
+        t0 = 1_800_000_000 + 3 * H
+        n, got = self.note(7), []
+        self.tick(t0, [], notes=[n])
+        with mock.patch.object(jn, "add_reply", lambda url, tid, text: got.append((tid, text))):
+            self.tick(t0 + 60, [], [{"id": 7, "action": "reply", "text": "  "},
+                                    {"id": 7, "action": "reply", "text": 5},
+                                    {"id": 8, "action": "reply", "text": "not a message"},
+                                    {"id": 7, "action": "reply", "text": " yes " + "x" * 2000}], notes=[n])
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][0], 7)
+        self.assertEqual(len(got[0][1]), jn.REPLY_CHARS)
+        up = jn.read_json(os.path.join(self.dir.name, "upcoming.json"), None)
+        self.assertEqual(up["notes"], [])
+        state = jn.read_json(os.path.join(self.dir.name, "state.json"), None)
+        self.assertEqual(state["replies"], [{"id": 7, "at": t0 + 60}])   # what jotdispatch acts on
+
     def test_bad_actions_are_ignored(self):
         t0 = 1_800_000_000 + 3 * H
         t = self.todo(t0, t0 + 7 * D)

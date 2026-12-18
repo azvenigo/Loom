@@ -220,6 +220,10 @@ h2{display:flex;align-items:baseline;gap:8px;margin:20px 2px 10px;padding-bottom
 .todo.quiet{opacity:.5}
 .note-card .x{display:none;margin-top:7px;font-size:14px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
 .note-card.open .x{display:block}
+/* Reply, under an opened message. Outside the card, which is a button and swipes. */
+.reply{display:none;gap:8px;align-items:flex-end;margin:-2px 0 10px}
+.row:has(.note-card.open)+.reply{display:flex}
+.reply textarea{flex:1;height:auto;min-height:0;padding:9px 12px;border-radius:12px;font-size:16px}   /* under 16px, iOS zooms on focus */
 .acts{display:none;margin-top:12px;width:max-content;max-width:100%}
 .todo.open .acts{display:flex}
 .acts span{padding:7px 9px;font-size:10px;letter-spacing:.1em}
@@ -330,11 +334,11 @@ a.chip{text-decoration:none;color:var(--accent-hi)}
      Reminders come from Loom's notifier for todos with a due date: a week, a day and an hour ahead depending on how
      far out it is, or at the time itself when it's sooner, plus an 8:00 summary. The badge counts what's due today
      or overdue, plus messages waiting under From agents.</p>
-  <p>From agents lists jots tagged notify. Tap one to read it; swipe left to dismiss it. The jot stays in Loom, and
-     a todo stays open.</p>
+  <p>From agents lists jots tagged notify. Tap one to read it and reply; swipe left to dismiss it. The jot stays in
+     Loom, and a todo stays open. A reply is added to the jot and tags it replied, which is how agents find it.</p>
   <p>Recently sent is the last 30 jots sent from this phone, kept on the phone only. Swipe a card left to remove it
      from the list (the jot stays in Loom); swipe a Due soon card left to mark it done.</p>
-  <div class="kv"><span>Version</span><b>2026.12.18.1</b></div>
+  <div class="kv"><span>Version</span><b>2026.12.18.2</b></div>
 </div></div>
 <script>
 'use strict';
@@ -558,7 +562,9 @@ function dueText(t){
   if(d<now&&(days<0||!t.all_day))return{late:true,s:'overdue · '+shortWhen(d,t.all_day)};
   return{today:days===0,s:shortWhen(d,t.all_day)};
 }
-/* Messages from agents; the section is there only while something is in it. */
+/* Messages from agents; the section is there only while something is in it. A reply being typed
+   is kept here, so a refresh of the list does not lose it. */
+const REPLY_MAX=1000,replyDraft={};
 function renderNotes(){
   const list=(upcoming&&upcoming.notes)||[],box=$('#notes');
   const open=new Set([...box.querySelectorAll('.open')].map(c=>c.dataset.id));
@@ -567,7 +573,9 @@ function renderNotes(){
   box.innerHTML=list.map(n=>'<div class="row"><div class="under">Dismiss</div><button class="card todo note-card'+
     (open.has(String(n.id))?' open':'')+'" data-id="'+Number(n.id)+'"><div class="t">'+esc(n.title)+'</div>'+
     '<div class="x">'+esc(n.text||'')+'</div><div class="m"><span>'+shortWhen(new Date(n.at*1000),false)+'</span>'+
-    (n.from?'<span>'+esc(n.from)+'</span>':'')+'</div></button></div>').join('');
+    (n.from?'<span>'+esc(n.from)+'</span>':'')+'</div></button></div>'+
+    '<div class="reply" data-id="'+Number(n.id)+'"><textarea rows="2" maxlength="'+REPLY_MAX+'" placeholder="Reply">'+
+    esc(replyDraft[n.id]||'')+'</textarea><button class="btn mini" data-reply>Reply</button></div>').join('');
   if(openNote&&list.length){$('#noteH').scrollIntoView({block:'start'});openNote='';}
 }
 function renderRem(){
@@ -634,14 +642,18 @@ function applyPending(){
 async function remind(id,action,which){
   const body={id:Number(id),action};
   if(action==='snooze')body.until=snoozeUntil(which);
+  if(action==='reply')body.text=which;
   try{
     const r=await fetch('/jot/remind',{method:'POST',cache:'no-store',
       headers:Object.assign({'Content-Type':'application/json'},auth),body:JSON.stringify(body)});
     if(!(r.status===204||r.ok))throw new Error('HTTP '+r.status);
     // Shown at once and remembered until the notifier has applied it.
-    pend[(action==='seen'?'n':'')+id]={a:action,until:body.until,at:Date.now()};
+    const toNote=action==='seen'||action==='reply';
+    pend[(toNote?'n':'')+id]={a:action,until:body.until,at:Date.now()};
+    if(action==='reply')delete replyDraft[id];
     applyPending();
-    state(action==='snooze'?'snoozed':action==='mute'?'muted':action==='done'?'done':action==='seen'?'dismissed':'unmuted','');
+    state(action==='snooze'?'snoozed':action==='mute'?'muted':action==='done'?'done':action==='seen'?'dismissed':
+          action==='reply'?'replied':'unmuted','');
     renderNotes();renderRem();
   }catch(e){state('not saved - try again','warn');renderNotes();renderRem();}   // renderRem brings back a swiped card
 }
@@ -709,7 +721,16 @@ $('#prio').addEventListener('click',e=>{
 $('#loc').checked=load('loc',false);
 $('#loc').addEventListener('change',()=>{save('loc',$('#loc').checked);
   if($('#loc').checked)locate();else $('#locInfo').textContent='';});
+$('#notes').addEventListener('input',e=>{
+  const r=e.target.closest('.reply');if(r)replyDraft[r.dataset.id]=e.target.value;
+});
 $('#notes').addEventListener('click',e=>{
+  const rb=e.target.closest('[data-reply]');
+  if(rb){
+    const r=rb.closest('.reply'),v=r.querySelector('textarea').value.trim();
+    if(v)remind(r.dataset.id,'reply',v);else r.querySelector('textarea').focus();
+    return;
+  }
   const c=e.target.closest('.note-card');
   if(c&&Date.now()-swipedAt>=400)c.classList.toggle('open');
 });

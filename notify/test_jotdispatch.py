@@ -1,0 +1,185 @@
+"""Tests for jotdispatch.py and agentrunner.py: python3 -m unittest test_jotdispatch"""
+
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+import urllib.error
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import agentrunner  # noqa: E402
+import jotdispatch as jd  # noqa: E402
+
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import sys
+prompt = sys.stdin.read()
+print("args", len(sys.argv), "prompt", prompt.splitlines()[0])
+print("notes" if "Notes for this machine" in prompt else "no notes")
+sys.exit(3)
+"""
+
+
+def jot(text, tags=()):
+    return {"id": 7, "text": text, "tags": list(tags)}
+
+
+class ChooseHost(unittest.TestCase):
+    runners = {"gpubox": "http://g"}
+
+    def host(self, text, tags=(), gpu="gpubox"):
+        return jd.choose_host(jot(text, tags), "here", self.runners, gpu)
+
+    def test_plain_reply_runs_here(self):
+        self.assertEqual(self.host("q?\n\nyou: yes, merge it"), "here")
+
+    def test_named_machine_wins(self):
+        self.assertEqual(self.host("q?\n\nyou: do it on gpubox please"), "gpubox")
+        self.assertEqual(self.host("q?\n\nyou: render it, but on here"), "here")
+
+    def test_tag_wins(self):
+        self.assertEqual(self.host("you: render it on here", ["run:gpubox"]), "gpubox")
+        self.assertEqual(self.host("you: hi", ["run:unknown"]), "here")
+
+    def test_gpu_work_goes_to_the_gpu_runner(self):
+        self.assertEqual(self.host("you: generate an image of a fox using comfy"), "gpubox")
+        self.assertEqual(self.host("you: make a picture of a fox"), "gpubox")
+        self.assertEqual(self.host("you: make a picture of a fox", gpu=None), "here")
+
+    def test_only_the_last_reply_counts(self):
+        self.assertEqual(self.host("you: render it\n\nagent (gpubox): done\n\nyou: now merge"), "here")
+
+
+class Tick(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.replies = os.path.join(self.dir.name, "state.json")
+        self.args = types.SimpleNamespace(replies_from=self.replies, max_hourly=2)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def write(self, replies):
+        with open(self.replies, "w") as f:
+            json.dump({"todos": {}, "replies": replies}, f)
+
+    def test_each_reply_once_oldest_first(self):
+        now, state = 10_000, {}
+        self.write([{"id": 1, "at": now - 60}, {"id": 2, "at": now - 30}])
+        self.assertEqual(jd.tick(self.args, state, now), 1)
+        self.assertEqual(jd.tick(self.args, state, now), 2)
+        self.assertIsNone(jd.tick(self.args, state, now))
+
+    def test_a_second_reply_to_the_same_jot_runs_again(self):
+        now, state = 10_000, {}
+        self.write([{"id": 1, "at": now - 60}])
+        self.assertEqual(jd.tick(self.args, state, now), 1)
+        self.write([{"id": 1, "at": now - 60}, {"id": 1, "at": now - 5}])
+        self.assertEqual(jd.tick(self.args, state, now), 1)
+
+    def test_old_replies_are_not_run(self):
+        now, state = 10_000, {}
+        self.write([{"id": 1, "at": now - jd.MAX_AGE - 1}])
+        self.assertIsNone(jd.tick(self.args, state, now))
+        self.assertEqual(state["handled"], [[1, now - jd.MAX_AGE - 1]])
+
+    def test_hourly_cap_waits_rather_than_drops(self):
+        now, state = 10_000, {}
+        self.write([{"id": i, "at": now - 10} for i in (1, 2, 3)])
+        self.assertEqual([jd.tick(self.args, state, now) for _ in range(3)], [1, 2, None])
+        self.assertEqual(jd.tick(self.args, state, now + 3601), 3)
+
+    def test_junk_is_skipped(self):
+        now, state = 10_000, {}
+        self.write([{"id": "1", "at": now}, {"id": 1}, {"id": True, "at": now}])
+        self.assertIsNone(jd.tick(self.args, state, now))
+
+
+class FakeLoom:
+    """jotnotify.edit, against one jot in memory."""
+
+    def __init__(self, j):
+        self.j = j
+
+    def edit(self, loom, jid, change):
+        body = change(dict(self.j))
+        if body is not None:
+            self.j.update(body)
+
+
+class ClaimAndFinalize(unittest.TestCase):
+    def test_claim_takes_a_replied_jot_once(self):
+        f = FakeLoom(jot("q\n\nyou: go", ["todo", "notify:seen", "replied"]))
+        with mock.patch.object(jd.jn, "edit", f.edit):
+            self.assertTrue(jd.claim("x", 7))
+            self.assertFalse(jd.claim("x", 7))
+        self.assertEqual(f.j["tags"], ["todo", "notify:seen", jd.WORKING])
+
+    def test_finalize_reports_an_agent_that_did_not(self):
+        f = FakeLoom(jot("q\n\nyou: go", ["todo", "notify:seen", jd.WORKING]))
+        with mock.patch.object(jd.jn, "edit", f.edit):
+            jd.finalize("x", 7, "here", "exit 1")
+        self.assertEqual(f.j["tags"], ["todo", "notify"])
+        self.assertTrue(f.j["text"].endswith("agent (here): stopped without reporting back (exit 1)."))
+
+    def test_finalize_leaves_a_finished_jot_alone(self):
+        done = jot("q\n\nyou: go\n\nagent (here): merged", ["todo", "notify"])
+        f = FakeLoom(dict(done))
+        with mock.patch.object(jd.jn, "edit", f.edit):
+            jd.finalize("x", 7, "here", "exit 0")
+        self.assertEqual(f.j, done)
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d = self.dir.name
+        claude = os.path.join(d, "claude")
+        with open(claude, "w") as f:
+            f.write(FAKE_CLAUDE)
+        os.chmod(claude, os.stat(claude).st_mode | stat.S_IEXEC)
+        notes = os.path.join(d, "notes.txt")
+        with open(notes, "w") as f:
+            f.write("publish to /srv/out\n")
+        self.token = "t" * 40
+        args = types.SimpleNamespace(claude=claude, model=None, loom_mcp="http://loom/mcp",
+                                     runs_dir=os.path.join(d, "runs"), notes_file=notes, timeout=30, log_file=None)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), agentrunner.make_handler(agentrunner.Runner(args), self.token))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.dir.cleanup()
+
+    def test_run_and_wait(self):
+        name = jd.http_json("POST", f"{self.url}/run", self.token, {"id": 7, "prompt": "do the thing\nmore"})["run"]
+        for _ in range(100):
+            st = jd.http_json("GET", f"{self.url}/run/{name}", self.token)
+            if st["state"] == "done":
+                break
+            time.sleep(0.05)
+        self.assertEqual(st["exit"], 3)
+        self.assertIn("prompt do the thing", st["tail"])
+        self.assertIn("notes", st["tail"].split("\n")[1])
+
+    def test_needs_the_token_and_a_good_body(self):
+        for token, body in (("wrong" * 10, {"id": 7, "prompt": "x"}), (self.token, {"id": "7", "prompt": "x"}),
+                            (self.token, {"id": 7, "prompt": " "}), (self.token, {"id": True, "prompt": "x"})):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                jd.http_json("POST", f"{self.url}/run", token, body)
+            self.assertIn(e.exception.code, (400, 401))
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            jd.http_json("GET", f"{self.url}/run/../../etc", self.token)
+        self.assertEqual(e.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

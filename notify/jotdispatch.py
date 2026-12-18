@@ -1,0 +1,241 @@
+"""jotdispatch - start an agent when the user replies to a jot from the phone.
+
+jotnotify applies a phone reply (appends "you: ...", tags the jot replied) and records it in its
+state.json under "replies". This daemon takes each new one, claims the jot (replied ->
+agent:working) and runs Claude Code on it: on this machine, or through an agentrunner on another
+one when the reply names that machine (or a run:<name> tag does), or asks for GPU work and
+--gpu-runner is set. The agent writes its result into the jot and tags it notify, which sends it
+to the phone, where the user can reply again. If the agent ends without doing that, this does it,
+so a reply is never left hanging.
+
+Only replies made on the phone page start agents; a replied tag added by hand does not (use
+--dispatch for that). One agent at a time, at most --max-hourly per hour, each killed after
+--timeout seconds. agentrun.py has the tool limits.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import agentrun  # noqa: E402
+import jotnotify as jn  # noqa: E402
+
+WORKING = "agent:working"
+MAX_AGE = 6 * 3600      # a reply older than this is history, not a request (outlasts the hourly cap)
+MAX_HANDLED = 200
+GPU_RE = re.compile(r"\b(comfy\w*|gpu|cuda|sdxl|stable diffusion|render\w*|upscal\w*|"
+                    r"(generate|make|create|draw) (an? |some )?(image|picture|photo)s?)\b", re.I)
+
+PROMPT = """You were started by Loom's reply dispatcher: the user replied from their phone to Loom jot {id}.
+loom_get it. Its last "you:" line is the instruction; the text above it is the context (often a
+question an agent asked). This machine is {host}.{extra}
+
+- Do what the reply asks and nothing beyond it. If it is unclear or needs a decision, don't guess: ask.
+- Never push, deploy, delete, or send email or messages unless the reply explicitly asks for it.
+- Follow the user's Loom rules (loom_search tags=["preferences"] if they are not in your context).
+- To finish, loom_get jot {id} again and loom_update it (expect_updated from that read): add a
+  blank line and then "agent ({host}): <the result in 1-3 short sentences, with any URLs>" to the
+  end of its text, and in its tags replace {working} (and notify:seen) with notify. That puts the
+  result on the phone; the user can reply again.
+- If you are blocked, finish the same way with your question instead of a result.
+"""
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def get_jot(loom, jid):
+    with urllib.request.urlopen(f"{loom.rstrip('/')}/jots/{jid}", timeout=10) as r:
+        return json.load(r)
+
+
+def last_reply(text):
+    i = (text or "").rfind("you:")
+    return text[i + 4:].strip() if i >= 0 else ""
+
+
+def choose_host(jot, local, runners, gpu_runner=None):
+    """run:<name> tag, else a machine named in the reply, else the GPU machine for GPU work."""
+    names = [local] + list(runners)
+    for t in jot.get("tags", []):
+        if t.startswith("run:") and t[4:] in names:
+            return t[4:]
+    reply = last_reply(jot.get("text", ""))
+    for name in names:
+        if re.search(rf"\b{re.escape(name)}\b", reply, re.I):
+            return name
+    if gpu_runner in runners and GPU_RE.search(reply):
+        return gpu_runner
+    return local
+
+
+def claim(loom, jid):
+    """replied -> agent:working; False if somebody already took it (no replied tag)."""
+    took = []
+
+    def change(j):
+        tags = j.get("tags", [])
+        if jn.REPLY_TAG not in tags:
+            return None
+        took.append(True)
+        return {"tags": [t for t in tags if t != jn.REPLY_TAG] + [WORKING], "editor": "claude"}
+    jn.edit(loom, jid, change)
+    return bool(took)
+
+
+def finalize(loom, jid, host, why):
+    """If the agent left the jot claimed, report the failure on the phone."""
+    def change(j):
+        tags = j.get("tags", [])
+        if WORKING not in tags:
+            return None
+        text = (j.get("text") or "").rstrip() + f"\n\nagent ({host}): stopped without reporting back ({why})."
+        return {"text": text, "editor": "claude",
+                "tags": [t for t in tags if t not in (WORKING, jn.NOTE_SEEN, jn.NOTE_TAG)] + [jn.NOTE_TAG]}
+    jn.edit(loom, jid, change)
+
+
+def http_json(method, url, token, body=None, timeout=15):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def run_local(args, jid, prompt):
+    if args.notes_file and os.path.exists(args.notes_file):
+        with open(args.notes_file, encoding="utf-8") as f:
+            prompt += "\n\nNotes for this machine:\n" + f.read().strip()
+    run_dir = os.path.join(args.runs_dir, agentrun.run_name(jid))
+    proc = agentrun.start(agentrun.command(args.claude, args.loom_mcp, args.model), prompt, run_dir)
+    return agentrun.wait(proc, args.timeout), run_dir
+
+
+def run_remote(args, url, jid, prompt):
+    """Start on the runner and wait for it. Raises OSError if the runner can't be reached."""
+    deadline = time.time() + args.timeout + 120
+    while True:
+        try:
+            name = http_json("POST", f"{url}/run", args.runner_token, {"id": jid, "prompt": prompt})["run"]
+            break
+        except urllib.error.HTTPError as e:
+            if e.code != 409 or time.time() > deadline:
+                raise
+            time.sleep(30)    # busy with another run
+    while time.time() < deadline:
+        time.sleep(20)
+        try:
+            st = http_json("GET", f"{url}/run/{name}", args.runner_token)
+        except OSError as e:
+            log(f"jotdispatch: polling {name}: {e}")
+            continue
+        if st.get("state") == "done":
+            return st.get("exit"), name
+    return None, name
+
+
+def dispatch(args, jid):
+    jot = get_jot(args.loom, jid)
+    if jn.REPLY_TAG not in jot.get("tags", []):
+        log(f"jotdispatch: {jid} is no longer tagged {jn.REPLY_TAG}; someone has it")
+        return
+    host = choose_host(jot, args.local_name, args.runners, args.gpu_runner)
+    try:
+        took = claim(args.loom, jid)
+    except urllib.error.HTTPError:    # edited meanwhile: once more, on a fresh read
+        took = claim(args.loom, jid)
+    if not took:
+        return
+    log(f"jotdispatch: {jid} -> {host}")
+    extra = ""
+    if host != args.local_name:
+        try:
+            code, where = run_remote(args, args.runners[host], jid, PROMPT.format(
+                id=jid, host=host, extra=extra, working=WORKING))
+        except (OSError, ValueError, KeyError) as e:
+            log(f"jotdispatch: runner {host} failed ({e}); running here")
+            extra = (f"\nIt was meant for {host}, but that machine's runner could not be reached ({e}). "
+                     f"Do what can be done from here; if nothing can, say so.")
+            host = args.local_name
+    if host == args.local_name:
+        code, where = run_local(args, jid, PROMPT.format(id=jid, host=host, extra=extra, working=WORKING))
+    log(f"jotdispatch: {jid} finished on {host}, exit {code}, {where}")
+    finalize(args.loom, jid, host, "timed out" if code is None else f"exit {code}, log {where}")
+
+
+def tick(args, state, now):
+    """Start the oldest new reply, if any and the hourly cap allows; one per tick."""
+    replies = jn.read_json(args.replies_from, {}).get("replies", [])
+    handled = {tuple(h) for h in state.setdefault("handled", [])}
+    state["runs"] = [t for t in state.get("runs", []) if now - t < 3600]
+    for r in replies:
+        key = (r.get("id"), r.get("at"))
+        if key in handled or not all(isinstance(k, int) and not isinstance(k, bool) for k in key):
+            continue
+        if now - key[1] > MAX_AGE:
+            state["handled"] = (state["handled"] + [list(key)])[-MAX_HANDLED:]
+            continue
+        if len(state["runs"]) >= args.max_hourly:
+            return None
+        state["handled"] = (state["handled"] + [list(key)])[-MAX_HANDLED:]
+        state["runs"].append(now)
+        return key[0]
+    return None
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--loom", default="http://127.0.0.1:7700")
+    p.add_argument("--loom-mcp", help="Loom's MCP URL for the agents (default: --loom + /mcp)")
+    p.add_argument("--replies-from", default=os.path.expanduser("~/.local/state/jotnotify/state.json"),
+                   help="jotnotify's state.json")
+    p.add_argument("--state-dir", default=os.path.expanduser("~/.local/state/jotdispatch"))
+    p.add_argument("--runs-dir", default=os.path.expanduser("~/agent-runs"))
+    p.add_argument("--claude", default="claude")
+    p.add_argument("--model")
+    p.add_argument("--local-name", default=os.uname().nodename if hasattr(os, "uname") else "local")
+    p.add_argument("--notes-file", help="this machine's notes, added to its agents' prompts")
+    p.add_argument("--runner", action="append", default=[], metavar="NAME=URL", help="an agentrunner")
+    p.add_argument("--runner-token-file", help="the runners' token")
+    p.add_argument("--gpu-runner", metavar="NAME", help="the runner that gets GPU work")
+    p.add_argument("--timeout", type=int, default=45 * 60)
+    p.add_argument("--max-hourly", type=int, default=6)
+    p.add_argument("--interval", type=int, default=15)
+    p.add_argument("--dispatch", type=int, metavar="JOT_ID", help="run an agent on this replied jot now, then exit")
+    args = p.parse_args()
+    args.loom_mcp = args.loom_mcp or args.loom.rstrip("/") + "/mcp"
+    args.runners = dict(r.split("=", 1) for r in args.runner)
+    args.runner_token = ""
+    if args.runners:
+        with open(args.runner_token_file, encoding="utf-8") as f:
+            args.runner_token = f.read().strip()
+    os.makedirs(args.state_dir, exist_ok=True)
+    os.makedirs(args.runs_dir, exist_ok=True)
+
+    if args.dispatch:
+        dispatch(args, args.dispatch)
+        return
+    state_path = os.path.join(args.state_dir, "state.json")
+    log(f"jotdispatch: watching {args.replies_from}; runners: {', '.join(args.runners) or 'none'}")
+    while True:
+        try:
+            state = jn.read_json(state_path, {})
+            jid = tick(args, state, int(time.time()))
+            jn.write_json_atomic(state_path, state)   # before the run, so a crash never repeats it
+            if jid:
+                dispatch(args, jid)
+        except Exception as e:    # the daemon outlives any one bad reply
+            log(f"jotdispatch: {type(e).__name__}: {e}")
+        time.sleep(args.interval)
+
+
+if __name__ == "__main__":
+    main()
