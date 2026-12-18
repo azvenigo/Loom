@@ -97,13 +97,14 @@ class Run(unittest.TestCase):
             p.stop()
         self.dir.cleanup()
 
-    def tick(self, now, todos, actions=()):
+    def tick(self, now, todos, actions=(), notes=()):
         if actions:
             with open(os.path.join(self.dir.name, "actions.jsonl"), "a") as f:
                 for a in actions:
                     f.write(json.dumps(a) + "\n")
         self.sent.clear()
-        with mock.patch.object(jn, "fetch_todos", lambda url: todos), mock.patch.object(jn.time, "time", lambda: now):
+        with mock.patch.object(jn, "fetch_todos", lambda url: todos), \
+                mock.patch.object(jn, "fetch_notes", lambda url: list(notes)), mock.patch.object(jn.time, "time", lambda: now):
             jn.run(self.args)
         return [s[0] for s in self.sent]
 
@@ -169,6 +170,44 @@ class Run(unittest.TestCase):
         self.assertEqual(marked, [t["id"]])   # never an id that is not an open todo
         up = jn.read_json(os.path.join(self.dir.name, "upcoming.json"), None)
         self.assertEqual(up["todos"], [])
+
+    def note(self, nid, title="build finished"):
+        return {"id": nid, "title": title, "text": "all green", "from": "claude", "at": nid}
+
+    def test_agent_message_is_pushed_once_and_listed(self):
+        t0 = 1_800_000_000 + 3 * H
+        n = self.note(7)
+        self.assertEqual(self.tick(t0, [], notes=[n]), ["build finished"])
+        self.assertEqual(self.sent[0][1], "all green")
+        self.assertIn("n=7", self.sent[0][2])
+        self.assertEqual(self.sent[0][3], 1)
+        self.assertEqual(self.tick(t0 + 60, [], notes=[n]), [])
+        up = jn.read_json(os.path.join(self.dir.name, "upcoming.json"), None)
+        self.assertEqual([x["id"] for x in up["notes"]], [7])
+
+    def test_dismissed_message_goes_and_can_be_sent_again(self):
+        t0 = 1_800_000_000 + 3 * H
+        n, seen = self.note(7), []
+        self.tick(t0, [], notes=[n])
+        with mock.patch.object(jn, "mark_seen", lambda url, tid: seen.append(tid)):
+            self.tick(t0 + 60, [], [{"id": 7, "action": "seen"}, {"id": 8, "action": "seen"},
+                                    {"id": 7, "action": "done"}], notes=[n])
+        self.assertEqual(seen, [7])   # never an id that does not carry the tag
+        up = jn.read_json(os.path.join(self.dir.name, "upcoming.json"), None)
+        self.assertEqual(up["notes"], [])
+        self.assertEqual(self.tick(t0 + 120, [], notes=[n]), ["build finished"])
+
+    def test_many_messages_make_one_push(self):
+        t0 = 1_800_000_000 + 3 * H
+        self.assertEqual(self.tick(t0, [], notes=[self.note(i) for i in range(5, 0, -1)]), ["5 messages from agents"])
+
+    def test_seen_swaps_the_tag_and_keeps_the_rest(self):
+        got = []
+        with mock.patch.object(jn.urllib.request, "urlopen") as u:
+            u.return_value.__enter__.return_value.read.return_value = b'{"id": 7, "tags": ["todo", "notify"]}'
+            jn.mark_seen("http://x", 7)
+            got = json.loads(u.call_args_list[1][0][0].data)
+        self.assertEqual(got, {"tags": ["todo", "notify:seen"]})
 
     def test_bad_actions_are_ignored(self):
         t0 = 1_800_000_000 + 3 * H

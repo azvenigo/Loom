@@ -23,8 +23,9 @@
 // like any other client. With no token configured the route does not exist.
 //
 // Reminders (see HandleNotify) add three routes over files in --notify-dir, shared with
-// notify/jotnotify.py. The one thing readable there is the notifier's upcoming-todo list - summaries
-// and due times, never a jot's text - so jot still never reads a jot back out of anywhere.
+// notify/jotnotify.py. The one thing readable there is the notifier's list - upcoming todos as
+// summaries and due times, and the messages agents addressed to the phone (jots tagged "notify") with
+// the start of their text - so jot itself still never reads a jot back out of anywhere.
 //
 // Validation, all byte-level, no parsing:
 //   - size capped (default 16KB) - also the DoS guard; crow rejects an oversized body itself, this
@@ -298,10 +299,11 @@ namespace
     // this process still cannot reach the store - it can at worst leave a bad line for the notifier,
     // which validates every field itself (including that a subscription points at Apple's push
     // service and nowhere else).
-    //   GET    /jot/upcoming  the notifier's list of open todos with a due date (summaries only)
+    //   GET    /jot/upcoming  the notifier's list of open todos with a due date (summaries only),
+    //                         and the messages agents sent to the phone
     //   PUT    /jot/push      this phone's push subscription, one slot, last write wins
     //   DELETE /jot/push      turn reminders off
-    //   POST   /jot/remind    {"id":N,"action":"snooze"|"mute"|"unmute",...}, one line appended
+    //   POST   /jot/remind    {"id":N,"action":"snooze"|"mute"|"unmute"|"done"|"seen",...}, one line appended
     crow::response HandleNotify(const crow::request& req, const std::string& sDir, std::mutex& mtx)
     {
         if (req.url == "/jot/upcoming")

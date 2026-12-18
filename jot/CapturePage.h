@@ -6,8 +6,8 @@
 //
 // WRITES JOTS, NEVER READS THEM. It posts to /jot. The "Sent" list is this browser's own record of
 // what it sent, kept in localStorage. The one thing it reads from the server is the reminder
-// notifier's list of upcoming todos (GET /jot/upcoming: summaries and due times, never a jot's
-// text) - see notify/jotnotify.py.
+// notifier's list (GET /jot/upcoming): upcoming todos as summaries and due times, plus the messages
+// agents addressed to this phone by tagging a jot "notify", with the start of their text - see notify/jotnotify.py.
 //
 // THE TOKEN RIDES IN THE URL because a browser cannot attach an Authorization header to a page
 // navigation. Without a valid k the page is the same bare 404 as every other rejection, so it does
@@ -218,6 +218,8 @@ h2{display:flex;align-items:baseline;gap:8px;margin:20px 2px 10px;padding-bottom
 .todo .m .late{color:var(--danger)}
 .todo .m .hi{color:var(--accent-hi)}
 .todo.quiet{opacity:.5}
+.note-card .x{display:none;margin-top:7px;font-size:14px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
+.note-card.open .x{display:block}
 .acts{display:none;margin-top:12px;width:max-content;max-width:100%}
 .todo.open .acts{display:flex}
 .acts span{padding:7px 9px;font-size:10px;letter-spacing:.1em}
@@ -303,6 +305,7 @@ a.chip{text-decoration:none;color:var(--accent-hi)}
 </div>
 <div class="lists" id="lists">
   <h2 id="qh" style="display:none">Waiting to send</h2><div id="ql"></div>
+  <h2 id="noteH" style="display:none">From agents</h2><div id="notes"></div>
   <h2 id="remH">Due soon</h2><div id="rem"></div>
   <h2>Recently sent<button class="btn mini" id="clr">Clear</button></h2><div id="sl"></div>
 </div>
@@ -326,10 +329,12 @@ a.chip{text-decoration:none;color:var(--accent-hi)}
   <p>Jot writes straight into Loom. Todo, priority and due travel as tags; Place adds where you were.
      Reminders come from Loom's notifier for todos with a due date: a week, a day and an hour ahead depending on how
      far out it is, or at the time itself when it's sooner, plus an 8:00 summary. The badge counts what's due today
-     or overdue.</p>
+     or overdue, plus messages waiting under From agents.</p>
+  <p>From agents lists jots tagged notify. Tap one to read it; swipe left to dismiss it. The jot stays in Loom, and
+     a todo stays open.</p>
   <p>Recently sent is the last 30 jots sent from this phone, kept on the phone only. Swipe a card left to remove it
      from the list (the jot stays in Loom); swipe a Due soon card left to mark it done.</p>
-  <div class="kv"><span>Version</span><b>2026.10.18.2</b></div>
+  <div class="kv"><span>Version</span><b>2026.12.18.1</b></div>
 </div></div>
 <script>
 'use strict';
@@ -341,7 +346,7 @@ const KEEP=30;
 function load(k,d){try{const v=localStorage.getItem('jot.'+k);return v==null?d:JSON.parse(v);}catch(e){return d;}}
 function save(k,v){try{localStorage.setItem('jot.'+k,JSON.stringify(v));}catch(e){}}
 let queue=load('queue',[]),sent=load('sent',[]),busy=false,authBad=false;
-let prio='',fix=null,upcoming=null,openId=P.get('r')||'';
+let prio='',fix=null,upcoming=null,openId=P.get('r')||'',openNote=P.get('n')||'';
 const auth={'Authorization':'Bearer '+K};
 
 function pad(n){return String(n).padStart(2,'0');}
@@ -529,6 +534,7 @@ async function loadUpcoming(){
     upcoming=r.status===200?await r.json():null;
   }catch(e){}
   applyPending();
+  renderNotes();
   renderRem();
   renderLists();showFix();   // the place names may have changed
   if(upcoming&&standalone&&window.pushManager&&perm()==='granted')enableReminders(false);
@@ -551,6 +557,18 @@ function dueText(t){
   const d=new Date(t.all_day?t.due+'T09:00':t.due),now=new Date(),days=daysFrom(d);
   if(d<now&&(days<0||!t.all_day))return{late:true,s:'overdue · '+shortWhen(d,t.all_day)};
   return{today:days===0,s:shortWhen(d,t.all_day)};
+}
+/* Messages from agents; the section is there only while something is in it. */
+function renderNotes(){
+  const list=(upcoming&&upcoming.notes)||[],box=$('#notes');
+  const open=new Set([...box.querySelectorAll('.open')].map(c=>c.dataset.id));
+  if(openNote)open.add(openNote);
+  $('#noteH').style.display=list.length?'':'none';
+  box.innerHTML=list.map(n=>'<div class="row"><div class="under">Dismiss</div><button class="card todo note-card'+
+    (open.has(String(n.id))?' open':'')+'" data-id="'+Number(n.id)+'"><div class="t">'+esc(n.title)+'</div>'+
+    '<div class="x">'+esc(n.text||'')+'</div><div class="m"><span>'+shortWhen(new Date(n.at*1000),false)+'</span>'+
+    (n.from?'<span>'+esc(n.from)+'</span>':'')+'</div></button></div>').join('');
+  if(openNote&&list.length){$('#noteH').scrollIntoView({block:'start'});openNote='';}
 }
 function renderRem(){
   const box=$('#rem');let h='';
@@ -583,7 +601,8 @@ function renderRem(){
 function updateBadge(){
   if(!upcoming||!('setAppBadge' in navigator))return;
   const now=new Date(),end=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
-  const n=(upcoming.todos||[]).filter(t=>!t.muted&&new Date(t.all_day?t.due+'T00:00':t.due)<end).length;
+  const n=(upcoming.todos||[]).filter(t=>!t.muted&&new Date(t.all_day?t.due+'T00:00':t.due)<end).length+
+    (upcoming.notes||[]).length;
   (n?navigator.setAppBadge(n):navigator.clearAppBadge()).catch(()=>{});
 }
 function snoozeUntil(which){
@@ -604,6 +623,7 @@ function applyPending(){
   for(const id of Object.keys(pend))if(pend[id].at<gen)delete pend[id];
   save('pend',pend);
   upcoming.todos=(upcoming.todos||[]).filter(t=>!(pend[t.id]&&pend[t.id].a==='done'));
+  upcoming.notes=(upcoming.notes||[]).filter(n=>!pend['n'+n.id]);   // a jot can be in both lists
   for(const t of upcoming.todos){
     const p=pend[t.id];if(!p)continue;
     if(p.a==='mute')t.muted=true;
@@ -619,11 +639,11 @@ async function remind(id,action,which){
       headers:Object.assign({'Content-Type':'application/json'},auth),body:JSON.stringify(body)});
     if(!(r.status===204||r.ok))throw new Error('HTTP '+r.status);
     // Shown at once and remembered until the notifier has applied it.
-    pend[id]={a:action,until:body.until,at:Date.now()};
+    pend[(action==='seen'?'n':'')+id]={a:action,until:body.until,at:Date.now()};
     applyPending();
-    state(action==='snooze'?'snoozed':action==='mute'?'muted':action==='done'?'done':'unmuted','');
-    renderRem();
-  }catch(e){state('not saved - try again','warn');renderRem();}   // renderRem brings back a swiped card
+    state(action==='snooze'?'snoozed':action==='mute'?'muted':action==='done'?'done':action==='seen'?'dismissed':'unmuted','');
+    renderNotes();renderRem();
+  }catch(e){state('not saved - try again','warn');renderNotes();renderRem();}   // renderRem brings back a swiped card
 }
 
 /* Swipe left. Past a third of the card's width it goes and onSwipe runs; short of that it springs
@@ -663,6 +683,7 @@ function swipeable(box,onSwipe){
   });
   box.addEventListener('pointercancel',e=>{if(c&&e.pointerId===id){if(live)back();c=null;}});
 }
+swipeable($('#notes'),el=>remind(el.dataset.id,'seen'));
 swipeable($('#rem'),el=>remind(el.dataset.id,'done'));
 swipeable($('#sl'),el=>{
   const i=Number(el.parentNode.dataset.i);
@@ -688,6 +709,10 @@ $('#prio').addEventListener('click',e=>{
 $('#loc').checked=load('loc',false);
 $('#loc').addEventListener('change',()=>{save('loc',$('#loc').checked);
   if($('#loc').checked)locate();else $('#locInfo').textContent='';});
+$('#notes').addEventListener('click',e=>{
+  const c=e.target.closest('.note-card');
+  if(c&&Date.now()-swipedAt>=400)c.classList.toggle('open');
+});
 $('#rem').addEventListener('click',e=>{
   if(e.target.id==='remOn'){enableReminders(true);return;}
   if(Date.now()-swipedAt<400)return;

@@ -9,6 +9,12 @@ Runs once a minute (packaging/systemd/jotnotify.timer). Each run:
   4. writes upcoming.json, which jot serves to the page at GET /jot/upcoming - the todos, and the
      named places from Loom's known-places jot so the page can say "at Home" (persist/Places.h)
 
+MESSAGES FROM AGENTS. A jot tagged "notify" is pushed once, within a minute, and listed on the page
+until dismissed there. Any client that can write a jot can send one; there is nothing else to call.
+Title = the summary, body = the start of the text. Dismissing replaces the tag with "notify:seen"
+and changes nothing else, so a todo can carry the tag too and stays open. Putting "notify" back
+sends it again. More than NOTE_BURST new ones in one run go out as a single push.
+
 WHO DOES WHAT. jot is the internet-facing half and only moves bytes between the phone and three
 files in the notify directory; it never parses them and never talks to Loom. Everything those
 bytes mean, and every check on them, is here. Treat all three as written by whoever holds the
@@ -30,8 +36,8 @@ Reminders whose time had already passed when a todo (or its new due date) was fi
 skipped, not sent late - a backlog would otherwise arrive as a burst. If a run finds several due at
 once it sends only the nearest one.
 
-Done adds status:done to the todo in Loom (keeping todo, Loom's convention) - the only write this
-process makes there, so jot itself still never touches Loom.
+Done adds status:done to the todo in Loom (keeping todo, Loom's convention). That and dismissing an
+agent's message are the only writes this process makes there, so jot itself still never touches Loom.
 
 Snooze holds every reminder for that todo until the snooze ends, then sends one. It never moves the
 due date; that is the dashboard's snooze, and the two are deliberately different things. Mute stops
@@ -66,6 +72,11 @@ DIGEST_LATEST_HOUR = 20  # after a long outage, a "due today" summary at 11pm is
 MAX_ACTIONS = 200        # per run; a flood of actions cannot make a run take forever
 UPCOMING_DAYS = 60       # how far ahead the page's list looks
 OVERDUE_DAYS = 30        # and how far back
+NOTE_TAG = "notify"      # a jot an agent wants on the phone
+NOTE_SEEN = "notify:seen"
+NOTE_BURST = 3           # more new messages than this in one run become one push
+MAX_NOTES = 30           # listed on the page, newest first
+NOTE_CHARS = 600         # of a message's text on the page; the push itself carries less
 
 DUE_RE = re.compile(r"^due:(\d{4})-(\d{2})-(\d{2})(?:t(\d{2}):(\d{2}))?$")
 B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
@@ -155,6 +166,29 @@ def fetch_todos(loom_url):
     return todos
 
 
+def fetch_notes(loom_url):
+    """Jots tagged notify, newest first."""
+    q = urllib.parse.urlencode({"tag": NOTE_TAG, "limit": "200"})
+    req = urllib.request.Request(f"{loom_url.rstrip('/')}/jots?{q}", headers={"X-Loom-Client": "dashboard"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        body = json.load(r)
+    notes = []
+    for j in body.get("jots", []):
+        if NOTE_TAG not in (j.get("tags") or []):
+            continue
+        text = (j.get("text") or "").strip()
+        title = title_of(j) if j.get("summary") or j.get("name") else title_of({"snippet": text.split("\n")[0]})
+        notes.append({"id": int(j["id"]), "title": title, "text": clip(text, NOTE_CHARS),
+                      "from": str(j.get("editor") or "")[:40],
+                      "at": int((j.get("updated") or j["id"]) / 1e6)})
+    notes.sort(key=lambda n: n["at"], reverse=True)
+    return notes
+
+
+def clip(s, n):
+    return s if len(s) <= n else s[:n - 3].rstrip() + "..."
+
+
 # The known-places line format, the same rule as persist/Places.h: "Home: 47.61012,-122.34211 150 m".
 PLACE_RE = re.compile(r"^\s*([^:#][^:]{0,39}):\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?")
 MAX_PLACES = 50
@@ -233,26 +267,38 @@ def when_text(todo, now):
 
 def mark_done(loom_url, tid):
     """Add status:done to an open todo in Loom - todo stays, the pair is the record of the work.
-    The one write this process makes to Loom, and only for an id already known to be an open todo
-    with a due date. Guarded by expect_updated, so a concurrent edit is reported, not overwritten."""
+    Only for an id already known to be an open todo with a due date."""
+    retag(loom_url, tid, lambda tags: tags + ["status:done"]
+          if "todo" in tags and "status:done" not in tags else None)
+
+
+def mark_seen(loom_url, tid):
+    """Dismiss an agent's message: notify becomes notify:seen. Only for an id known to carry notify."""
+    retag(loom_url, tid, lambda tags: [t for t in tags if t not in (NOTE_TAG, NOTE_SEEN)] + [NOTE_SEEN]
+          if NOTE_TAG in tags else None)
+
+
+def retag(loom_url, tid, change):
+    """Replace a jot's tags with change(tags); None leaves it alone. Guarded by expect_updated, so a
+    concurrent edit is reported, not overwritten."""
     base = loom_url.rstrip("/")
     with urllib.request.urlopen(f"{base}/jots/{tid}", timeout=10) as r:
         j = json.load(r)
-    tags = j.get("tags") or []
-    if "todo" not in tags or "status:done" in tags:
+    tags = change(j.get("tags") or [])
+    if tags is None:
         return
     expect = j.get("updated") or j["id"]
     req = urllib.request.Request(f"{base}/jots/{tid}?expect_updated={expect}", method="PATCH",
-                                 data=json.dumps({"tags": tags + ["status:done"]}).encode(),
+                                 data=json.dumps({"tags": tags}).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10):
         pass
 
 
-def take_actions(notify_dir, state, open_ids, now, loom_url=None):
-    """Apply snooze/mute/done lines posted through jot. Every field is validated here.
-    Returns the ids marked done, so the caller can drop them from this run."""
-    done = set()
+def take_actions(notify_dir, state, open_ids, now, loom_url=None, note_ids=()):
+    """Apply snooze/mute/done/seen lines posted through jot. Every field is validated here.
+    Returns (ids marked done, message ids dismissed), so the caller can drop them from this run."""
+    done, seen = set(), set()
     state.pop("test_requested", None)
     path = os.path.join(notify_dir, "actions.jsonl")
     work = path + ".processing"
@@ -260,7 +306,7 @@ def take_actions(notify_dir, state, open_ids, now, loom_url=None):
         try:
             os.rename(path, work)   # jot reopens actions.jsonl per request, so new lines go to a new file
         except FileNotFoundError:
-            return done
+            return done, seen
     try:
         with open(work, errors="replace") as f:
             lines = f.readlines()[:MAX_ACTIONS]
@@ -278,7 +324,17 @@ def take_actions(notify_dir, state, open_ids, now, loom_url=None):
         if action == "test":   # the settings sheet's "Send a test" - one per run at most
             state["test_requested"] = True
             continue
-        if not isinstance(tid, int) or isinstance(tid, bool) or tid not in open_ids:
+        if not isinstance(tid, int) or isinstance(tid, bool):
+            continue
+        if action == "seen":
+            if loom_url and tid in note_ids and tid not in seen:
+                try:
+                    mark_seen(loom_url, tid)
+                    seen.add(tid)
+                except (OSError, ValueError, KeyError) as e:
+                    log(f"jotnotify: could not dismiss {tid}: {e}")
+            continue
+        if tid not in open_ids:
             continue
         st = state["todos"].setdefault(str(tid), {})
         if action == "mute":
@@ -296,7 +352,7 @@ def take_actions(notify_dir, state, open_ids, now, loom_url=None):
                 done.add(tid)
             except (OSError, ValueError, KeyError) as e:
                 log(f"jotnotify: could not mark {tid} done: {e}")
-    return done
+    return done, seen
 
 
 #--------------------------------------------------------------------------------------------------
@@ -370,8 +426,11 @@ def run(args):
     state.setdefault("todos", {})
 
     todos = fetch_todos(args.loom)
-    done = take_actions(args.notify_dir, state, {t["id"] for t in todos}, now, args.loom)
+    notes = fetch_notes(args.loom)
+    done, seen = take_actions(args.notify_dir, state, {t["id"] for t in todos}, now, args.loom,
+                              {n["id"] for n in notes})
     todos = [t for t in todos if t["id"] not in done]
+    notes = [n for n in notes if n["id"] not in seen]
     by_id = {t["id"]: t for t in todos}
 
     with open(args.token_file) as f:
@@ -383,9 +442,22 @@ def run(args):
     def due_today_or_late(t):
         return dt.datetime.fromtimestamp(t["due"]).date() <= today
     badge = sum(1 for t in todos if due_today_or_late(t) and not state["todos"].get(str(t["id"]), {}).get("muted"))
+    badge += len(notes[:MAX_NOTES])
 
     if state.pop("test_requested", False):
         pusher.send("Test from Loom", "Reminders reach this phone.", pusher.link(), badge)
+
+    # Messages from agents, oldest first, each once. Remembering only the open ones is what lets a
+    # dismissed message be sent again by putting the tag back.
+    told = set(state.get("notes", []))
+    fresh = [n for n in reversed(notes) if n["id"] not in told]
+    if len(fresh) > NOTE_BURST:
+        pusher.send(f"{len(fresh)} messages from agents", "\n".join(n["title"] for n in fresh[-6:]),
+                    pusher.link(v="notes"), badge)
+    else:
+        for n in fresh:
+            pusher.send(n["title"], clip(n["text"], 240) or n["from"], pusher.link(n=n["id"]), badge)
+    state["notes"] = [n["id"] for n in notes]
 
     for t in todos:
         key = str(t["id"])
@@ -453,6 +525,7 @@ def run(args):
     write_json_atomic(os.path.join(args.notify_dir, "upcoming.json"),
                       {"v": 1, "generated": int(now), "vapid_key": public_key_b64(args.key),
                        "subscribed": pusher.sub is not None, "todos": upcoming,
+                       "notes": notes[:MAX_NOTES],
                        "places": fetch_places(args.loom)})
     write_json_atomic(state_path, state)
 
