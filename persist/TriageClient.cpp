@@ -120,6 +120,20 @@ namespace
     }
 }
 
+TriageWants WantsFor(const TriageFacts& f)
+{
+    const bool bTaskOpen = f.bTodo || !f.bBracketed;   // a todo, or might turn out to be one
+
+    TriageWants w;
+    w.bSummary  = !f.bHasSummary && !f.bBracketed && !f.bShort;
+    w.bClassify = !f.bBracketed;
+    w.bTopics   = !f.bHasTopic;
+    w.bPriority = bTaskOpen && !f.bHasPriority;
+    w.bDue      = bTaskOpen && !f.bHasDue;
+    w.bAudience = bTaskOpen && !f.bHasAudience;
+    return w;
+}
+
 bool TriageClient::Available() const
 {
     if (!Configured())

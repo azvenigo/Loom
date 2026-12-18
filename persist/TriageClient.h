@@ -100,6 +100,25 @@ struct TriageWants
     bool bAudience = false;
 };
 
+// What a jot already settles for itself, before anything is asked.
+struct TriageFacts
+{
+    bool bBracketed   = false;   // the author wrote [brackets] - their own structure
+    bool bShort       = false;   // short enough that its own text serves as the summary
+    bool bTodo        = false;   // an explicit [todo]
+    bool bHasSummary  = false;
+    bool bHasTopic    = false;
+    bool bHasPriority = false;
+    bool bHasDue      = false;
+    bool bHasAudience = false;
+};
+
+// Which questions to put to the service. Being short only spares the summary: "remind me at 10pm
+// to call Bob" is short AND still needs to be recognised as a task with a due time. Only brackets
+// say what kind of jot this is; an explicit [todo] still wants due/priority/audience filled in.
+// Nothing already present (priority, due, for:) is ever asked about again.
+TriageWants WantsFor(const TriageFacts& f);
+
 // Every field is independently optional; the bHave* flags say which the service actually answered.
 // A default-constructed instance is "the service told us nothing", which is a valid outcome.
 struct TriageResult

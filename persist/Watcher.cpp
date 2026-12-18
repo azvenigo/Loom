@@ -506,21 +506,19 @@ void Watcher::DeterministicTriage()
             const bool bHasAudience = std::find_if(vTags.begin(), vTags.end(),
                 [](const std::string& t) { return t.rfind("for:", 0) == 0; }) != vTags.end();
 
-            TriageWants wants;
-            // A short jot's own text already IS its summary, for free - only ask about the long
-            // unstructured ones the deterministic path cannot safely condense.
-            wants.bSummary  = flat.msSummary.empty() && !bConfident;
-            // If brackets told us what this is, we already know; asking would be paying to be told
-            // something the author wrote down explicitly.
-            wants.bClassify = !bConfident;
-            wants.bTopics   = !bHasTopic;
-            wants.bPriority = (bTodo || !bConfident) && !bHasPriority;
-            wants.bDue      = !bHaveDue && (bTodo || !bConfident);
-            // Who a todo is for. Asked in the same round trip as `classify` and applied only if
-            // the jot turns out task-shaped; the service itself skips it for journal/fact. An
-            // existing for: tag is never overridden - a human or an earlier pass already decided.
-            wants.bAudience = (bTodo || !bConfident) && !bHasAudience;
-            // Dedupe is deliberately NOT requested here - see the note at the end of this block.
+            // Audience is asked in the same round trip as `classify` and applied only if the jot
+            // turns out task-shaped. Dedupe is deliberately NOT requested - see the note at the
+            // end of this block.
+            TriageFacts facts;
+            facts.bBracketed   = !vBrackets.empty();
+            facts.bShort       = sBody.size() <= 150;
+            facts.bTodo        = bTodo;
+            facts.bHasSummary  = !flat.msSummary.empty();
+            facts.bHasTopic    = bHasTopic;
+            facts.bHasPriority = bHasPriority;
+            facts.bHasDue      = bHaveDue;
+            facts.bHasAudience = bHasAudience;
+            const TriageWants wants = WantsFor(facts);
 
             if (wants.bSummary || wants.bClassify || wants.bTopics || wants.bPriority ||
                 wants.bDue || wants.bAudience)
@@ -583,10 +581,14 @@ void Watcher::DeterministicTriage()
                         if (std::find(vTags.begin(), vTags.end(), t) == vTags.end())
                             vTags.push_back(t);
 
-                    if (res.bHavePriority && !bHasPriority)
+                    // Priority and due mean something only on a task; short jots of every kind
+                    // are asked about them, so a journal line must not pick them up.
+                    const bool bTaskShaped = res.bHaveKind ? (res.sKind == "task") : bTodo;
+
+                    if (res.bHavePriority && !bHasPriority && bTaskShaped)
                         vTags.push_back(res.sPriority);
 
-                    if (res.bHaveDue && !bHaveDue)
+                    if (res.bHaveDue && !bHaveDue && bTaskShaped)
                     {
                         vTags.push_back(res.sDueTag);
                         bHaveDue = true;
@@ -595,8 +597,7 @@ void Watcher::DeterministicTriage()
                     // Audience is a plain tag, so it lands in history and is undoable. Applied only
                     // to something that is a task, and never over an existing for: tag; null from
                     // the service leaves the jot unassigned, which is the old behaviour.
-                    if (res.bHaveAudience && !bHasAudience &&
-                        (res.bHaveKind ? (res.sKind == "task") : bTodo))
+                    if (res.bHaveAudience && !bHasAudience && bTaskShaped)
                         vTags.push_back(res.sAudience);
 
                     // NEEDS-INPUT ONLY ESCALATES A TASK, and that qualifier is load-bearing.
@@ -615,8 +616,7 @@ void Watcher::DeterministicTriage()
                     // rather than to stop asking - not asking would mean classifying first and
                     // then asking, which is two round trips on every jot to save a wrong tag on a
                     // few. When the service declines to classify at all, fall back to whether the
-                    // author themselves marked it a todo.
-                    const bool bTaskShaped = res.bHaveKind ? (res.sKind == "task") : bTodo;
+                    // author themselves marked it a todo (bTaskShaped, above).
 
                     // A stated recurrence has no tag convention yet, so it is exactly the kind of
                     // thing a person should see rather than something to invent a schema for.

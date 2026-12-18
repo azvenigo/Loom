@@ -26,6 +26,7 @@
 #include "vendor/json.hpp"
 #include "persist/Snapshot.h"
 #include "persist/Places.h"
+#include "persist/TriageClient.h"
 
 #include <chrono>
 #include <cmath>
@@ -655,6 +656,51 @@ namespace
         gym.mdLon  = 2.0;
         Check(PLACES::Parse(PLACES::WithPlace("", gym)).size() == 1, "a first place starts the list");
     }
+
+    // What triage asks the service about a jot. The bug this pins: "remind me at 10:15pm to
+    // check on the laptop" was short and unbracketed, so it was asked only for topics and never
+    // became a todo.
+    void TestTriageWants()
+    {
+        Section("triage wants");
+
+        TriageFacts reminder;                 // short, no brackets
+        reminder.bShort = true;
+        TriageWants w = WantsFor(reminder);
+        Check(w.bClassify && w.bDue && w.bPriority && w.bAudience,
+              "a short unbracketed jot is asked what it is, when, how urgent and for whom");
+        Check(!w.bSummary, "a short jot is its own summary");
+
+        TriageFacts todo;                     // "[todo] call the dentist"
+        todo.bBracketed = true;
+        todo.bShort     = true;
+        todo.bTodo      = true;
+        w = WantsFor(todo);
+        Check(!w.bClassify, "an explicit [todo] is not asked what kind it is");
+        Check(w.bDue && w.bPriority && w.bAudience, "an explicit [todo] still gets due, priority, audience");
+
+        todo.bHasPriority = true;
+        todo.bHasDue      = true;
+        todo.bHasAudience = true;
+        w = WantsFor(todo);
+        Check(!w.bPriority && !w.bDue && !w.bAudience, "an existing priority, due or for: is never re-asked");
+
+        TriageFacts tagged;                   // "[loom] a note about the watcher"
+        tagged.bBracketed = true;
+        tagged.bShort     = true;
+        w = WantsFor(tagged);
+        Check(!w.bClassify && !w.bDue && !w.bPriority, "a bracketed non-todo is taken as the author wrote it");
+
+        TriageFacts prose;                    // long, no brackets
+        w = WantsFor(prose);
+        Check(w.bSummary && w.bClassify && w.bDue, "long prose is summarized and classified");
+        prose.bHasSummary = true;
+        Check(!WantsFor(prose).bSummary, "an existing summary is never re-asked");
+
+        TriageFacts topical;
+        topical.bHasTopic = true;
+        Check(!WantsFor(topical).bTopics && WantsFor(TriageFacts()).bTopics, "topics only when none yet");
+    }
 }
 
 
@@ -672,6 +718,7 @@ int main(int argc, char** argv)
     TestHistorySegments();
     TestHistoryActivity();
     TestPlaces();
+    TestTriageWants();
 
     std::error_code ec;
     std::filesystem::remove_all(gsDir, ec);
