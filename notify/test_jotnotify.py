@@ -5,6 +5,7 @@
 """
 
 import base64
+import io
 import json
 import os
 import tempfile
@@ -184,6 +185,23 @@ class Run(unittest.TestCase):
         self.assertEqual(self.tick(t0 + 60, [], notes=[n]), [])
         up = jn.read_json(os.path.join(self.dir.name, "upcoming.json"), None)
         self.assertEqual([x["id"] for x in up["notes"]], [7])
+
+    def test_thread_shows_its_latest_agent_entry(self):
+        self.assertEqual(jn.message_of("all green"), "all green")
+        thread = "long setup\nstep 1\n\nyou: do it\n\nagent (zserver): done, see x\n\nyou: thanks\n\nagent (here): url"
+        self.assertEqual(jn.message_of(thread), "url")
+        self.assertEqual(jn.message_of("intro\n\nyou: what now?"), "intro\n\nyou: what now?")
+
+    def test_fetched_thread_keeps_the_whole_jot_for_show_all(self):
+        body = {"jots": [{"id": 7, "summary": "s", "tags": ["notify"], "editor": "claude",
+                          "text": "setup " * 50 + "\n\nyou: go\n\nagent (zserver): done"},
+                         {"id": 8, "summary": "t", "tags": ["notify"], "text": "short"}]}
+        with mock.patch.object(jn.urllib.request, "urlopen") as u:
+            u.return_value.__enter__.return_value = io.BytesIO(json.dumps(body).encode())
+            notes = {n["id"]: n for n in jn.fetch_notes("http://x")}
+        self.assertEqual(notes[7]["text"], "done")
+        self.assertTrue(notes[7]["full"].startswith("setup"))
+        self.assertNotIn("full", notes[8])
 
     def test_dismissed_message_goes_and_can_be_sent_again(self):
         t0 = 1_800_000_000 + 3 * H

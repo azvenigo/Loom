@@ -40,9 +40,10 @@ question an agent asked). This machine is {host}.{extra}
 - Never push, deploy, delete, or send email or messages unless the reply explicitly asks for it.
 - Follow the user's Loom rules (loom_search tags=["preferences"] if they are not in your context).
 - To finish, loom_get jot {id} again and loom_update it (expect_updated from that read): add a
-  blank line and then "agent ({host}): <the result in 1-3 short sentences, with any URLs>" to the
-  end of its text, and in its tags replace {working} (and notify:seen) with notify. That puts the
-  result on the phone; the user can reply again.
+  blank line and then "agent ({host}): <message>" to the end of its text, and in its tags replace
+  {working} (and notify:seen) with notify. That puts the message on the phone; the user can reply.
+- The message is under 200 characters: the outcome, any URL, and what the user must do next, or
+  "Nothing needed." No steps, logs, ids or hashes; put detail you want kept in a separate jot.
 - If you are blocked, finish the same way with your question instead of a result.
 """
 

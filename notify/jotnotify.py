@@ -11,7 +11,8 @@ Runs once a minute (packaging/systemd/jotnotify.timer). Each run:
 
 MESSAGES FROM AGENTS. A jot tagged "notify" is pushed once, within a minute, and listed on the page
 until dismissed there. Any client that can write a jot can send one; there is nothing else to call.
-Title = the summary, body = the start of the text. Dismissing replaces the tag with "notify:seen"
+Title = the summary, body = the latest "agent (host):" entry if the jot is a thread, else the
+start of the text; the page can show the whole jot. Dismissing replaces the tag with "notify:seen"
 and changes nothing else, so a todo can carry the tag too and stays open. Putting "notify" back
 sends it again. More than NOTE_BURST new ones in one run go out as a single push.
 
@@ -82,6 +83,7 @@ NOTE_SEEN = "notify:seen"
 NOTE_BURST = 3           # more new messages than this in one run become one push
 MAX_NOTES = 30           # listed on the page, newest first
 NOTE_CHARS = 600         # of a message's text on the page; the push itself carries less
+FULL_CHARS = 8000        # of the whole jot, behind "Show all" on the page
 REPLY_TAG = "replied"    # the human answered; an agent removes it once it has acted
 REPLY_CHARS = 1000       # longest reply kept; the page stops at the same length
 MAX_REPLIES = 50         # recent replies kept in state.json for jotdispatch
@@ -186,11 +188,29 @@ def fetch_notes(loom_url):
             continue
         text = (j.get("text") or "").strip()
         title = title_of(j) if j.get("summary") or j.get("name") else title_of({"snippet": text.split("\n")[0]})
-        notes.append({"id": int(j["id"]), "title": title, "text": clip(text, NOTE_CHARS),
-                      "from": str(j.get("editor") or "")[:40],
-                      "at": int((j.get("updated") or j["id"]) / 1e6)})
+        msg = message_of(text)
+        note = {"id": int(j["id"]), "title": title, "text": clip(msg, NOTE_CHARS),
+                "from": str(j.get("editor") or "")[:40],
+                "at": int((j.get("updated") or j["id"]) / 1e6)}
+        if note["text"] != text:
+            note["full"] = clip(text, FULL_CHARS)   # behind "Show all" on the page
+        notes.append(note)
     notes.sort(key=lambda n: n["at"], reverse=True)
     return notes
+
+
+AGENT_RE = re.compile(r"^agent \([^)\n]{1,40}\):\s*")
+
+
+def message_of(text):
+    """What the phone shows of a message: in a thread ("you: ..." / "agent (host): ..." blocks
+    appended under the jot), the latest agent entry, since the start of the jot is old context;
+    otherwise the text itself."""
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+    for b in reversed(blocks):
+        if AGENT_RE.match(b):
+            return AGENT_RE.sub("", b, count=1)
+    return text
 
 
 def clip(s, n):

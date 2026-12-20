@@ -220,6 +220,11 @@ h2{display:flex;align-items:baseline;gap:8px;margin:20px 2px 10px;padding-bottom
 .todo.quiet{opacity:.5}
 .note-card .x{display:none;margin-top:7px;font-size:14px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
 .note-card.open .x{display:block}
+.note-card.open .x.all,.note-card.open.full .x.msg{display:none}
+.note-card.open.full .x.all{display:block}
+.note-card .x.more{text-decoration:underline}
+.note-card .x.more::after{content:'Show all'}
+.note-card.full .x.more::after{content:'Show less'}
 /* Reply, under an opened message. Outside the card, which is a button and swipes. */
 .reply{display:none;gap:8px;align-items:flex-end;margin:-2px 0 10px}
 .row:has(.note-card.open)+.reply{display:flex}
@@ -564,15 +569,16 @@ function dueText(t){
 }
 /* Messages from agents; the section is there only while something is in it. A reply being typed
    is kept here, so a refresh of the list does not lose it. */
-const REPLY_MAX=1000,replyDraft={};
+const REPLY_MAX=1000,replyDraft={},showAll=new Set();   // showAll: ids switched to the whole jot
 function renderNotes(){
   const list=(upcoming&&upcoming.notes)||[],box=$('#notes');
   const open=new Set([...box.querySelectorAll('.open')].map(c=>c.dataset.id));
   if(openNote)open.add(openNote);
   $('#noteH').style.display=list.length?'':'none';
   box.innerHTML=list.map(n=>'<div class="row"><div class="under">Dismiss</div><button class="card todo note-card'+
-    (open.has(String(n.id))?' open':'')+'" data-id="'+Number(n.id)+'"><div class="t">'+esc(n.title)+'</div>'+
-    '<div class="x">'+esc(n.text||'')+'</div><div class="m"><span>'+shortWhen(new Date(n.at*1000),false)+'</span>'+
+    (open.has(String(n.id))?' open':'')+(n.full&&showAll.has(String(n.id))?' full':'')+'" data-id="'+Number(n.id)+'"><div class="t">'+esc(n.title)+'</div>'+
+    '<div class="x msg">'+esc(n.text||'')+'</div>'+
+    (n.full?'<div class="x all">'+esc(n.full)+'</div><div class="x more" data-more></div>':'')+'<div class="m"><span>'+shortWhen(new Date(n.at*1000),false)+'</span>'+
     (n.from?'<span>'+esc(n.from)+'</span>':'')+'</div></button></div>'+
     '<div class="reply" data-id="'+Number(n.id)+'"><textarea rows="2" maxlength="'+REPLY_MAX+'" placeholder="Reply">'+
     esc(replyDraft[n.id]||'')+'</textarea><button class="btn mini" data-reply>Reply</button></div>').join('');
@@ -732,6 +738,10 @@ $('#notes').addEventListener('click',e=>{
     return;
   }
   const c=e.target.closest('.note-card');
+  if(c&&e.target.closest('[data-more]')){
+    const id=c.dataset.id;if(showAll.has(id))showAll.delete(id);else showAll.add(id);
+    c.classList.toggle('full',showAll.has(id));return;
+  }
   if(c&&Date.now()-swipedAt>=400)c.classList.toggle('open');
 });
 $('#rem').addEventListener('click',e=>{
