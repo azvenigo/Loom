@@ -31,7 +31,7 @@ def command(claude, loom_mcp_url, model=None):
     return cmd
 
 
-def start(cmd, prompt, run_dir):
+def start(cmd, prompt, run_dir, env=None):
     """Start the agent in run_dir; prompt.txt and agent.log are kept there."""
     os.makedirs(run_dir, exist_ok=True)
     prompt_path = os.path.join(run_dir, "prompt.txt")
@@ -39,7 +39,7 @@ def start(cmd, prompt, run_dir):
         f.write(prompt)
     extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
     with open(prompt_path, "rb") as stdin, open(os.path.join(run_dir, "agent.log"), "wb") as out:
-        return subprocess.Popen(cmd, stdin=stdin, stdout=out, stderr=subprocess.STDOUT, cwd=run_dir, **extra)
+        return subprocess.Popen(cmd, stdin=stdin, stdout=out, stderr=subprocess.STDOUT, cwd=run_dir, env=env, **extra)
 
 
 def stop(proc):

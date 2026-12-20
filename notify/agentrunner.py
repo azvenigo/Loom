@@ -22,6 +22,7 @@ import agentrun
 
 MAX_BODY = 64 * 1024
 NAME_RE = re.compile(r"^\d{1,20}-\d{8}-\d{6}$")
+OAUTH_FILE = "claude-oauth.token"
 
 
 class Runner:
@@ -38,6 +39,17 @@ class Runner:
         except (OSError, TypeError):
             return ""
 
+    def env(self):
+        """An interactive Claude login expires; `claude setup-token` makes one for unattended runs.
+        Kept in claude-oauth.token beside the runner's token, read per run, so no restart needed."""
+        path = os.path.join(os.path.dirname(os.path.abspath(self.args.token_file)), OAUTH_FILE)
+        try:
+            with open(path, encoding="utf-8") as f:
+                oauth = f.read().strip()
+        except OSError:
+            return None
+        return dict(os.environ, CLAUDE_CODE_OAUTH_TOKEN=oauth) if oauth else None
+
     def start(self, jot_id, prompt):
         with self.lock:
             if self.busy:
@@ -50,7 +62,7 @@ class Runner:
             prompt += "\n\nNotes for this machine:\n" + notes
         try:
             cmd = agentrun.command(self.args.claude, self.args.loom_mcp, self.args.model)
-            proc = agentrun.start(cmd, prompt, os.path.join(self.args.runs_dir, name))
+            proc = agentrun.start(cmd, prompt, os.path.join(self.args.runs_dir, name), self.env())
         except OSError:
             with self.lock:
                 self.runs[name] = {"state": "done", "exit": -1}

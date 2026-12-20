@@ -6,7 +6,8 @@
 # use that user's Claude Code login. S4U sessions have no network credentials: file shares are
 # out of reach for the agents, HTTP is not. The firewall opens the port to the Loom host only.
 # Before the first start, put a token of 32+ characters in agent-runner.token here, the same one
-# jotdispatch's --runner-token-file holds.
+# jotdispatch's --runner-token-file holds. An interactive Claude login expires: run
+# `claude setup-token` and put the token it prints in claude-oauth.token here (read per run).
 param(
     [Parameter(Mandatory = $true)][string]$LoomHost,
     [int]$Port = 7712,
