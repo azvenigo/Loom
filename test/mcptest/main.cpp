@@ -22,9 +22,11 @@
 
 #include "vendor/json.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <thread>
 
 using json = nlohmann::json;
 
@@ -250,6 +252,47 @@ int main()
         Check(!bErr, "loom_upsert still accepts a write with no expect_updated");
     }
 
+    Section("agent signals and reads");
+    {
+        McpHandler monitor(ops, store);
+        bool error = false;
+        json signal = {{"kind","message"},{"agent","reviewer"},{"task","review-1"}};
+        Call(monitor, "loom_signal", signal, error);
+        Check(error, "a message needs a recipient");
+        signal["to"] = "builder";
+        signal["origin"] = "spoof";
+        Call(monitor, "loom_signal", signal, error);
+        Check(error, "a signal cannot set its connection address");
+        signal.erase("origin");
+        const auto ok = Call(monitor, "loom_signal", signal, error);
+        Check(!error && ok.value("ok", false), "a message can be reported without a jot");
+        const auto first = json::parse(monitor.Agents().Snapshot(nullptr, 0, 0, 0, 0));
+        Check(first["events"].size() == 1 && first["events"][0]["to"] == "builder",
+              "only the valid signal made the feed");
+        Call(monitor, "loom_search", json{{"query","private search phrase"}}, error);
+        const auto next = json::parse(monitor.Agents().Snapshot(nullptr, 0, 0, first["serial"], first["epoch"]));
+        Check(next["events"].size() == 1 && next["events"][0]["summary"] == "loom_search"
+              && next.dump().find("private search phrase") == std::string::npos,
+              "the cursor returns just the new observation without search contents");
+        const auto reset = json::parse(monitor.Agents().Snapshot(nullptr, 0, 0, 999, 0));
+        Check(reset["events"].size() == 2, "a stale process cursor gets a fresh window");
+        signal["kind"] = "handoff";
+        Call(monitor, "loom_signal", signal, error);
+        Check(error, "handoff needs a destination device");
+        signal["to_device"] = "workstation";
+        signal["project"] = "Loom";
+        Call(monitor, "loom_signal", signal, error);
+        Check(!error, "handoff with an explicit device and project succeeds");
+        signal = {{"kind","question"},{"agent","reviewer"},{"task","review-1"},{"summary","Proceed?"}};
+        const auto question = Call(monitor, "loom_signal", signal, error);
+        const auto follow = json::parse(monitor.Agents().Snapshot(nullptr, 0, 0, next["serial"], next["epoch"]));
+        const auto replyName = question.value("reply_name", std::string{});
+        Check(!error && !replyName.empty() && follow["events"][0]["reply_name"] == replyName,
+              "the question reporter and dashboard receive the same reply address");
+        Check(follow["events"][1]["project"] == "Loom" && follow["events"][1]["to_device"] == "workstation",
+              "handoff keeps its project and destination device");
+    }
+
     Section("history and restore over MCP");
     {
         bool bErr = false;
@@ -316,6 +359,32 @@ int main()
         Call(hmcp, "loom_restore", json::object(), bErr);
         Check(bErr, "loom_restore with no seq is refused");
 
+        FlatJot thread;
+        thread.mID = 987654;
+        thread.msEditor = "claude";
+        thread.msOrigin = "192.0.2.5";
+        thread.msText = "old context\n\nagent (lab): Continue?";
+        thread.mTags = {"notify"};
+        history.OnPut(thread);
+        thread.msEditor = "user";
+        thread.msText += "\n\nyou: yes";
+        thread.mTags = {"replied","notify:seen"};
+        history.OnPut(thread);
+        thread.msEditor = "claude";
+        thread.mTags = {"agent:working","notify:seen"};
+        history.OnPut(thread);
+        thread.msText += "\n\nagent (lab): Done";
+        thread.mTags = {"notify"};
+        history.OnPut(thread);
+        const auto writes = history.AgentWrites(0);
+        Check(writes.size() >= 4 && writes[0].msCaption == "Done" && writes[1].msKind == "claim"
+              && writes[2].msKind == "reply" && writes[2].msCaption == "yes"
+              && writes[3].msCaption == "Continue?", "phone turns survive coalescing and use the latest message");
+        history.Close();
+        Check(!history.Open(hc), "reopen the agent history");
+        const auto replay = history.AgentWrites(writes.at(2).mnSeq);
+        Check(replay.size() == 2 && replay[0].msKind == "notify" && replay[1].msKind == "claim"
+              && replay[0].msOrigin == "192.0.2.5", "replay reconstructs transitions and honors the cursor");
         history.Close();
         std::filesystem::remove_all(sDir, fsec);
     }
@@ -376,10 +445,18 @@ int main()
         McpHandler jmcp(jops, jstore, nullptr, &journal);
 
         Call(jmcp, "loom_add", json{{"text","durable"},{"editor","claude"}}, bErr);
-        journal.Flush();
-
-        json st = Call(jmcp, "loom_stats", json::object(), bErr);
-        const json p = st.value("persistence", json::object());
+        // The background committer can still be writing the batch after picking it up.
+        // This checks the stats endpoint after the write becomes visible in its counters.
+        json p;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        do
+        {
+            const json st = Call(jmcp, "loom_stats", json::object(), bErr);
+            p = st.value("persistence", json::object());
+            if (bErr || (p.value("appended", 0) >= 1 && p.value("wal_bytes", 0) > 0))
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (std::chrono::steady_clock::now() < deadline);
         Check(!bErr && p.value("enabled", false) == true,
               "with a journal, persistence is reported on");
         Check(p.value("appended", 0) >= 1 && p.value("wal_bytes", 0) > 0,

@@ -70,7 +70,7 @@ add_library(loomcore STATIC
     core/TagRegistry.cpp
     core/Tokenizer.cpp
 
-    codec/JotJson.cpp
+    codec/JotJson.cpp codec/AgentFeed.cpp core/AgentFeed.h
     persist/History.cpp
     persist/Journal.cpp
     persist/Undo.cpp
@@ -104,15 +104,16 @@ target_include_directories(loomcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(loomcore PUBLIC Threads::Threads)
 
-# These four include vendored nlohmann, which does not survive /Wall /WX.
+# These include vendored nlohmann, which does not survive /Wall /WX.
 set_source_files_properties(
     core/IpAcl.cpp
-    codec/JotJson.cpp persist/History.cpp persist/Journal.cpp persist/Purge.cpp persist/Undo.cpp
+    codec/JotJson.cpp codec/AgentFeed.cpp persist/History.cpp persist/Journal.cpp persist/Purge.cpp persist/Undo.cpp
     persist/Snapshot.cpp
     persist/Importer.cpp
     persist/WatchList.cpp
     persist/RunLedger.cpp
     persist/Watcher.cpp
+    persist/TriageClient.cpp
     mcp/McpHandler.cpp
     PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3;/WX-,-w>")
 

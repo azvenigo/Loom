@@ -157,6 +157,10 @@ textarea.f{min-height:38vh;resize:vertical;line-height:1.45}
   opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none}
 #toast.show{opacity:1;transform:none}
 #toast.bad{background:var(--bad);color:#fff}
+)HTML"
+#include "web/AgentsStyle.h"
+R"HTML(
+body:has(.inbox-only-a) #fab,body:has(.inbox-only-a) #q{display:none}
 </style>
 </head>
 <body>
@@ -164,7 +168,8 @@ textarea.f{min-height:38vh;resize:vertical;line-height:1.45}
   <div class="brand"><img src="/icon.png" alt=""><b>Loom</b><span class="n" id="count"></span>
     <button class="gear" id="gear" aria-label="Settings">&#9881;</button></div>
   <input id="q" type="search" placeholder="Search jots" autocomplete="off" autocapitalize="off" enterkeyhint="search">
-  <div class="tabs"><button data-v="recent" class="on">Recent</button><button data-v="todo">TODO</button></div>
+  <div class="tabs"><button data-v="recent" class="on">Recent</button><button data-v="todo">TODO</button>
+    <button data-v="waiting">Waiting</button></div>
 </header>
 <main id="list"></main>
 <button id="fab" aria-label="New jot">+</button>
@@ -254,6 +259,16 @@ function dayLabel(us){
 }
 const isTodo=j=>(j.tags||[]).includes('todo')&&!(j.tags||[]).includes('status:done');
 const titleOf=j=>j.summary||j.name||j.snippet||(j.text?j.text.split('\n')[0]:'')||'(untitled)';
+const escHtml=esc,openJot=j=>showJot(j.id);
+function el(tag,cls,text){
+  const node=document.createElement(tag);
+  if(cls)node.className=cls;
+  if(text!==undefined)node.textContent=text;
+  return node;
+}
+)HTML"
+#include "web/Agents.h"
+R"HTML(
 /* Structural tags (type:, asserted:, ...) are noise at phone width; the full set is on the jot. */
 const shownTags=j=>(j.tags||[]).filter(t=>t.indexOf(':')<0).slice(0,4);
 
@@ -264,9 +279,18 @@ function query(){
   return '/jots?'+p.toString();
 }
 async function load(append){
+  if(S.view==='waiting'){
+    if(!stopAgents){
+      $('#list').replaceChildren();$('#count').textContent='';
+      viewAgents($('#list'),true);
+    }
+    return;
+  }
+  if(stopAgents){stopAgents();stopAgents=null;$('#list').replaceChildren();}
   if(!append)S.offset=0;
   try{
     const r=await api(query());
+    if(S.view==='waiting')return;
     S.jots=append?S.jots.concat(r.jots):r.jots;
     S.more=!!r.truncated||(r.matched>S.offset+r.returned);
     $('#count').textContent=r.matched+(r.matched===1?' jot':' jots');

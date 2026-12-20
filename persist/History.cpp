@@ -408,6 +408,85 @@ std::string History::Locked_Seal()
     return sTo;
 }
 
+void History::DescribeWrite(HistoryEntry& entry, const LastSeen* pPrev, const FlatJot& jot,
+                            const std::string& sCaption)
+{
+    auto has = [](const auto& tags, const char* tag)
+    {
+        return std::find(tags.begin(), tags.end(), tag) != tags.end();
+    };
+    auto added = [&](const char* tag)
+    {
+        return has(jot.mTags, tag) && (!pPrev || !has(pPrev->mTags, tag));
+    };
+    auto removed = [&](const char* tag)
+    {
+        return pPrev && has(pPrev->mTags, tag) && !has(jot.mTags, tag);
+    };
+    std::string kind = "write";
+    if (added("replied")) kind = added("reply:loom") ? "homeReply" : "reply";
+    else if (added("agent:working")) kind = "claim";
+    else if (added("notify")) kind = "notify";
+    else if (added("tbd") || added("status:needs-input")) kind = "ask";
+    else if (added("notify:seen")) kind = "seen";
+    else if ((removed("tbd") || removed("status:needs-input")) && added("status:unprocessed"))
+        kind = "answer";
+    else if (added("status:done") && !jot.IsDefaultEditor()) kind = "done";
+    else if (jot.IsDefaultEditor()) return;
+
+    auto& w = entry.mWrite;
+    w = {entry.mnSeq, entry.mnAtUS, entry.mID, entry.msEditor, entry.msOrigin,
+         sCaption.empty() ? entry.msName : sCaption, kind, {}, {}};
+    // The title of a thread often describes its first turn. Prefer the new, signed line
+    // for the phone and triage conventions, without sending the rest of the conversation.
+    const auto& text = jot.msText;
+    const auto lastLine = [&](const std::string& prefix)
+    {
+        const auto at = text.rfind("\n" + prefix);
+        if (at != std::string::npos) return at + 1;
+        return text.starts_with(prefix) ? size_t(0) : std::string::npos;
+    };
+    size_t pos = std::string::npos;
+    if (kind == "notify")
+    {
+        pos = 0;
+        const auto start = lastLine("agent (");
+        if (start != std::string::npos)
+        {
+            const auto end = text.find("): ", start);
+            if (end != std::string::npos && end - start <= 47 && text.find('\n', start) > end)
+                pos = end + 3;
+        }
+    }
+    else if (kind == "ask" || kind == "answer" || kind == "reply" || kind == "homeReply")
+    {
+        const std::string prefix = kind == "ask" ? "triage: needs input → " : "you: ";
+        const auto start = lastLine(prefix);
+        if (start != std::string::npos) pos = start + prefix.size();
+    }
+    if (pos < text.size()) w.msCaption = Clip(text.substr(pos, 201), 200);
+    for (const auto& tag : jot.mTags)
+        if (tag.starts_with("project:")) w.msProject = tag.substr(8);
+        else if (tag == "type:project" && w.msProject.empty()) w.msProject = jot.msName;
+    for (const auto& tag : jot.mTags)
+        if (tag.find(':') == std::string::npos && tag != "todo" && tag != "notify"
+            && tag != "replied" && tag != "tbd")
+        {
+            w.msTopic = tag;
+            break;
+        }
+}
+
+std::vector<AgentWrite> History::AgentWrites(uint64_t nAfter) const
+{
+    std::vector<AgentWrite> out;
+    std::unique_lock lock(mMutex);
+    for (auto it = mRecent.rbegin(); it != mRecent.rend() && it->mnSeq > nAfter; ++it)
+        if (it->mWrite.mnSeq)
+            out.push_back(it->mWrite);
+    return out;
+}
+
 void History::Locked_Load(const std::string& sPath)
 {
     ForEachLine(sPath, [this](const std::string& sLine)
@@ -432,6 +511,7 @@ void History::Locked_Load(const std::string& sPath)
                 const std::string sDiff =
                     DescribeChange(it != mLastSeen.end() ? &it->second : nullptr, flat);
                 const std::string sPlain = entry.msSummary;
+                DescribeWrite(entry, it != mLastSeen.end() ? &it->second : nullptr, flat, sPlain);
                 if (!sDiff.empty())
                     entry.msSummary = sDiff;
                 mLastSeen[entry.mID] = { entry.msName, entry.msEditor, flat.msSummary,
@@ -726,6 +806,7 @@ void History::OnPut(const FlatJot& jot)
 
         const auto it = mLastSeen.find(jot.mID);
         const std::string sDiff = DescribeChange(it != mLastSeen.end() ? &it->second : nullptr, jot);
+        DescribeWrite(entry, it != mLastSeen.end() ? &it->second : nullptr, jot, sPlainCaption);
         entry.msSummary = sDiff.empty() ? sPlainCaption : sDiff;
 
         // So a later delete of this same id can still be listed as "deleted <slug>: <summary>", and

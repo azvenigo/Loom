@@ -741,6 +741,28 @@ struct HttpServer::Impl
         });
 
         //------------------------------------------------------------------------------------
+        // Agents share the feed observed by the MCP transport.
+        CROW_ROUTE(mApp, "/agents").methods(crow::HTTPMethod::Get)
+        ([this](const crow::request& req)
+        {
+            if (!Authorized(req)) return Fail(401, "missing or invalid bearer token");
+            asio::error_code ec;
+            const auto host = asio::ip::host_name(ec);
+            auto res = Ok(mMcp.Agents().Snapshot(mpHistory, mpWatcher ? mpWatcher->TriageStartUS() : 0,
+                           ParamSize(req, "after", 0), ParamSize(req, "since", 0), ParamI64(req, "epoch", 0), host));
+            res.set_header("Cache-Control", "no-store");
+            return res;
+        });
+
+        CROW_ROUTE(mApp, "/agents").methods(crow::HTTPMethod::Post)
+        ([this](const crow::request& req)
+        {
+            if (!Authorized(req)) return Fail(401, "missing or invalid bearer token");
+            std::string response;
+            const auto error = mMcp.Agents().Report(req.body, req.remote_ip_address, response);
+            return error.empty() ? Ok(response) : Fail(400, error);
+        });
+
         // Activity - how this process is being used, as opposed to what is in the store.
         //
         // SEPARATE FROM /stats rather than another block inside it, for two reasons that both

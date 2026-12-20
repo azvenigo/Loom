@@ -580,8 +580,10 @@ function renderNotes(){
     '<div class="x msg">'+esc(n.text||'')+'</div>'+
     (n.full?'<div class="x all">'+esc(n.full)+'</div><div class="x more" data-more></div>':'')+'<div class="m"><span>'+shortWhen(new Date(n.at*1000),false)+'</span>'+
     (n.from?'<span>'+esc(n.from)+'</span>':'')+'</div></button></div>'+
-    '<div class="reply" data-id="'+Number(n.id)+'"><textarea rows="2" maxlength="'+REPLY_MAX+'" placeholder="Reply">'+
-    esc(replyDraft[n.id]||'')+'</textarea><button class="btn mini" data-reply>Reply</button></div>').join('');
+    '<div class="reply" data-id="'+Number(n.id)+'" data-revision="'+(Number(n.revision)||'')+
+    '"><textarea rows="2" maxlength="'+REPLY_MAX+'" placeholder="Reply">'+
+    esc(replyDraft[n.id]?.revision===String(n.revision||'')?replyDraft[n.id].text:'')+
+    '</textarea><button class="btn mini" data-reply>Reply</button></div>').join('');
   if(openNote&&list.length){$('#noteH').scrollIntoView({block:'start'});openNote='';}
 }
 function renderRem(){
@@ -645,10 +647,13 @@ function applyPending(){
     if(p.a==='snooze')t.snoozed_until=p.until;
   }
 }
-async function remind(id,action,which){
+async function remind(id,action,which,revision){
   const body={id:Number(id),action};
   if(action==='snooze')body.until=snoozeUntil(which);
-  if(action==='reply')body.text=which;
+  if(action==='reply'){
+    body.text=which;
+    if(revision)body.revision=Number(revision);
+  }
   try{
     const r=await fetch('/jot/remind',{method:'POST',cache:'no-store',
       headers:Object.assign({'Content-Type':'application/json'},auth),body:JSON.stringify(body)});
@@ -659,7 +664,7 @@ async function remind(id,action,which){
     if(action==='reply')delete replyDraft[id];
     applyPending();
     state(action==='snooze'?'snoozed':action==='mute'?'muted':action==='done'?'done':action==='seen'?'dismissed':
-          action==='reply'?'replied':'unmuted','');
+          action==='reply'?'reply queued':'unmuted','');
     renderNotes();renderRem();
   }catch(e){state('not saved - try again','warn');renderNotes();renderRem();}   // renderRem brings back a swiped card
 }
@@ -728,13 +733,14 @@ $('#loc').checked=load('loc',false);
 $('#loc').addEventListener('change',()=>{save('loc',$('#loc').checked);
   if($('#loc').checked)locate();else $('#locInfo').textContent='';});
 $('#notes').addEventListener('input',e=>{
-  const r=e.target.closest('.reply');if(r)replyDraft[r.dataset.id]=e.target.value;
+  const r=e.target.closest('.reply');
+  if(r)replyDraft[r.dataset.id]={revision:r.dataset.revision,text:e.target.value};
 });
 $('#notes').addEventListener('click',e=>{
   const rb=e.target.closest('[data-reply]');
   if(rb){
     const r=rb.closest('.reply'),v=r.querySelector('textarea').value.trim();
-    if(v)remind(r.dataset.id,'reply',v);else r.querySelector('textarea').focus();
+    if(v)remind(r.dataset.id,'reply',v,r.dataset.revision);else r.querySelector('textarea').focus();
     return;
   }
   const c=e.target.closest('.note-card');

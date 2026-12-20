@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Alexander Zvenigorodsky. MIT License. See LICENSE.
 
 #include "core/Ops.h"
+#include "core/AgentFeed.h"
 
 #include <string>
 
@@ -70,8 +71,10 @@ public:
     // Jot::msOrigin. Empty is legal and means "no transport that could tell", which is what the
     // tests and any future stdio front end pass.
     std::string Handle(const std::string& sRequestJson, const std::string& sOrigin = {});
+    AgentFeed& Agents() { return mAgents; }
 
 private:
+    AgentFeed mAgents;
     Ops&      mOps;
     JotStore& mStore;
     History*       mpHistory = nullptr;

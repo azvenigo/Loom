@@ -240,7 +240,7 @@ class Run(unittest.TestCase):
         t0 = 1_800_000_000 + 3 * H
         n, got = self.note(7), []
         self.tick(t0, [], notes=[n])
-        with mock.patch.object(jn, "add_reply", lambda url, tid, text: got.append((tid, text))):
+        with mock.patch.object(jn, "add_reply", lambda url, tid, text, rev: got.append((tid, text)) or True):
             self.tick(t0 + 60, [], [{"id": 7, "action": "reply", "text": "  "},
                                     {"id": 7, "action": "reply", "text": 5},
                                     {"id": 8, "action": "reply", "text": "not a message"},
@@ -252,6 +252,15 @@ class Run(unittest.TestCase):
         self.assertEqual(up["notes"], [])
         state = jn.read_json(os.path.join(self.dir.name, "state.json"), None)
         self.assertEqual(state["replies"], [{"id": 7, "at": t0 + 60}])   # what jotdispatch acts on
+
+    def test_old_phone_answer_cannot_reply_to_new_turn(self):
+        with mock.patch.object(jn.urllib.request, "urlopen") as u:
+            u.return_value.__enter__.return_value.read.return_value = \
+                b'{"id":7,"updated":10,"text":"A new question","tags":["notify"]}'
+            self.assertFalse(jn.add_reply("http://x", 7, "old answer", 9))
+            self.assertEqual(u.call_count, 1)
+            self.assertTrue(jn.add_reply("http://x", 7, "new answer", 10))
+            self.assertTrue(u.call_args.args[0].full_url.endswith("expect_updated=10"))
 
     def test_bad_actions_are_ignored(self):
         t0 = 1_800_000_000 + 3 * H

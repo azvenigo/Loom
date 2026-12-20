@@ -971,7 +971,9 @@ void Watcher::MaybeInvokeAgent()
     mRunTimesLastHour.push_back(nNowUS);
     mnRunsThisProcess.fetch_add(1, std::memory_order_relaxed);
 
+    mnTriageStartUS = nNowUS;
     const ChildResult child = RunChildWithTimeout(vArgs, mConfig.nChildTimeoutSec);
+    mnTriageStartUS = 0;
 
     TriageRun run;
     run.mnAtUS      = nNowUS;

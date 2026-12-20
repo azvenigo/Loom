@@ -128,6 +128,7 @@ public:
     // counts: those survive a restart, this answers "since THIS process started", the same window
     // the store's own since-start counters (jots/tags/todos added) use.
     uint64_t RunsThisProcess() const { return mnRunsThisProcess.load(); }
+    int64_t TriageStartUS() const { return mnTriageStartUS.load(); }
 
 private:
     void Loop();
@@ -189,6 +190,7 @@ private:
     std::atomic<int>      mnConsecutiveFailures{ 0 };
     std::atomic<bool>     mbBudgetExceeded{ false };
     std::atomic<uint64_t> mnRunsThisProcess{ 0 };
+    std::atomic<int64_t> mnTriageStartUS{ 0 };
 
     // Loop-thread-only state, no synchronization needed - never touched off that thread.
     int64_t              mnLastRunUS = 0;

@@ -25,7 +25,7 @@ jots — which is what turns a pile of notes into a small durable memory store.
 - **Multi-agent.** Optimistic concurrency (`expect_updated`) means two writers editing the same jot
   get a conflict instead of a silent overwrite. Tag near-duplicates ("infra" vs "infrastructure")
   are flagged in the write response, not silently allowed to fragment the vocabulary.
-- **Three front doors, one core.** REST, MCP (13 tools over Streamable HTTP), and an embedded
+- **Three front doors, one core.** REST, MCP (14 tools over Streamable HTTP), and an embedded
   dashboard all go through the same operations layer, so they can never drift apart.
 
 ## Building
@@ -56,7 +56,7 @@ loom --port=7700 --data=./data
 
 - Dashboard: `http://127.0.0.1:7700/`
 - REST: `GET/POST /jots`, `GET /tags`, `GET /tags/similar`, `POST /tags/merge`, `GET /stats`,
-  `GET /activity`, …
+  `GET /activity`, `GET/POST /agents`, …
 - MCP: `POST /mcp` (Streamable HTTP). Connect an agent with:
   ```
   claude mcp add --transport http loom http://127.0.0.1:7700/mcp
@@ -239,6 +239,56 @@ rates so the three spans stay comparable (the tooltip gives totals for the bucke
 because transactions and bytes cannot share a y-axis without the scaling factor inventing a
 correlation, and because bytes-in is routinely two orders of magnitude under bytes-out. Each row
 prints its own peak, which is what keeps the rows from being read against each other.
+
+### Project Space
+
+Open the **Agents** tab to see each device and the agents working on it. Select an agent
+to filter the stream, or select an event to see the local time, elapsed time and related jot.
+Device labels come from reports, the server hostname, the `home-inventory` jot or exact
+address notes in the access list.
+
+**Waiting on you** collects triage questions, messages tagged `notify` and reported device
+questions. Reply from Project Space or from **Waiting** on Loom's phone page at `/m`.
+Loom saves replies to the jot or the address returned by the question signal. The Jot
+mobile app continues to handle `notify` pushes and trigger the phone dispatcher when
+you reply there. **Preview** uses sample events. Sound starts off.
+
+Loom knows about writes signed by an editor, MCP reads by connection address, triage and
+tasks reported by the reply dispatcher. Addresses can represent proxies or multiple
+machines. A shared edit indicates different agents worked on one jot. The dashboard draws
+directed messages only from reports. Motion shows observable activity. Other apps need to
+report their own work and questions for Loom to show them.
+
+Use MCP `loom_signal` or send JSON to `POST /agents`. For example, a runner can report
+the start of a task with this body.
+
+```json
+{"agent":"builder","device":"workstation","task":"build-42","project":"Loom","kind":"start","summary":"Running integration tests"}
+```
+
+- Keep `agent`, `device` and `task` stable during a run. Omit `device` to use the
+  connection address. Use a unique task ID per run. Add `project` when the task belongs
+  to a project. You can also attach a jot with its numeric `id`.
+- Send `pulse` every 20–30 seconds while working, then `finish` or `fail`. Running status
+  expires after 90 seconds without a pulse. Durations measure time between reports.
+  Remote completion can lag by the dispatcher's polling interval. Triage durations use
+  the API time from the run ledger.
+- To transfer ownership, the current agent sends `handoff` with `to` and `to_device`.
+  The recipient starts or reports a pulse with the same task ID. Use `message` for
+  communication that leaves the task with its current owner.
+- For a device question, send `question` and look up the returned `reply_name` with
+  `loom_get` to read the answer. For a linked `notify` or triage jot, look for the reply
+  on that jot. Send `answered` to acknowledge the answer. Publish a `notify` jot to
+  reach the Jot mobile app.
+- Send short, public labels only. Every Loom reader can see them. Fields are limited to
+  80 bytes each, except `summary` (320 bytes). The whole request is limited to 4 KiB.
+
+`GET /agents` returns recent changes from the in-memory history window and up to 1,024
+volatile observations (signals and successful MCP reads). Reads include tool names and
+timing, never query text. Subsequent calls can send `epoch`, `since` (last `serial`) and
+`after` (largest history `seq`). A new server epoch resets both cursors. Restarting loses
+volatile observations. With history disabled the dashboard can still show signals and
+open messages. Run `node --test test/agents.test.cjs` for the dashboard model tests.
 
 ### Purge
 

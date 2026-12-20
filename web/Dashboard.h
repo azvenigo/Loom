@@ -1965,6 +1965,9 @@ label u{text-decoration:none;color:var(--accent-ink);text-transform:none;letter-
 :root[data-palette^="obsidian"] .search svg{top:15px}
 :root[data-palette^="obsidian"] .tag{border-radius:999px;padding:2px 9px}
 
+)HTML"
+#include "web/AgentsStyle.h"
+R"HTML(
 </style>
 </head>
 <body>
@@ -2078,7 +2081,9 @@ label u{text-decoration:none;color:var(--accent-ink);text-transform:none;letter-
        a plain jot becomes a TODO just by picking up a <code>todo</code> tag, a priority, or a
        due date, and stops being one the moment none of those apply.</p>
 
-    <h3>The four tabs</h3>
+    <h3>Tabs</h3>
+    <p><b>Agents</b> - Project Space shows agents on each device, project tasks, questions and handoffs.
+       Select a node to filter the event stream. Preview uses sample activity and sends nothing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
        and drift warnings, all at a glance.<br>
        <b>Search</b> - find anything by text or tag; toggle card/list view; open a result to
@@ -2465,6 +2470,9 @@ const NAV_ICONS={
     '<path d="M6.2 2 4.7 14M11.3 2 9.8 14M3 6h11M2 10h11"/></svg>',
   health:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+
     '<path d="M1.8 8h3l1.6-4 2.6 8 1.7-4h3.5"/></svg>',
+  agents:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">'+
+    '<circle cx="8" cy="8" r="2.6"/><circle cx="3" cy="3" r="1.6"/><circle cx="13" cy="3" r="1.6"/>'+
+    '<circle cx="8" cy="14" r="1.5"/><path d="M4 4l2 2m6-2-2 2m-2 4.6v2"/></svg>',
   history:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+
     '<path d="M2.4 8a5.6 5.6 0 1 0 1.7-4"/><path d="M2 2.6V6h3.4"/><path d="M8 5.2V8l2 1.4"/></svg>',
   /* Bars stepping up, not the Health view's heartbeat trace: this is throughput over time, and the
@@ -2472,7 +2480,7 @@ const NAV_ICONS={
   activity:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'+
     '<path d="M2.2 13.2V9.4M6.1 13.2V5.6M10 13.2V7.8M13.9 13.2V3.2"/></svg>'
 };
-const VIEWS=[['todos','TODOs'],['dashboard','Dashboard'],['search','Search'],['tags','Tags'],
+const VIEWS=[['todos','TODOs'],['dashboard','Dashboard'],['agents','Agents'],['search','Search'],['tags','Tags'],
              ['history','History'],['activity','Activity'],['health','Health']];
 /* A bare refresh used to always reopen Dashboard, discarding whatever tab you'd actually been on -
    restore the last one instead of defaulting past it. Checked against VIEWS rather than trusted
@@ -2568,6 +2576,7 @@ function drawNav(){
       try{localStorage.setItem('loom-view',view);}catch(e){}
       drawNav();render();};
     b.dataset.view=v[0];
+    b.title=v[1];
     navTabEls.push(b);
     N.append(b);
   });
@@ -5418,19 +5427,26 @@ function renderDetail(){
    (glaringly so on the 15s dashboard auto-refresh). One atomic swap means there's never a blank
    frame; scroll position is kept only when the view didn't change, since jumping to the same
    scroll offset after switching views would be its own kind of glitch. */
-let lastRenderedView=null;
+)HTML"
+#include "web/Agents.h"
+R"HTML(
+let lastRenderedView=null,renderID=0;
 async function render(){
+  const request=++renderID;
+  if(stopAgents){stopAgents();stopAgents=null;}
   /* Here rather than in drawNav(): the topbar's own input switches views without going through
      the nav buttons, and render() is the one call every view change funnels into. */
   syncDoneOpt();
   const D=el('div');
   if(view==='todos')await viewTodos(D);
   else if(view==='dashboard')await viewDashboard(D);
+  else if(view==='agents')viewAgents(D);
   else if(view==='search')await viewSearch(D);
   else if(view==='tags')await viewTags(D);
   else if(view==='history')await viewHistory(D);
   else if(view==='activity')await viewActivity(D);
   else await viewHealth(D);
+  if(request!==renderID)return;
   const L=$('#list');
   const keepScroll=(view===lastRenderedView);
   const top=L.scrollTop;

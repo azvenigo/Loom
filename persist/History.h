@@ -52,8 +52,19 @@
 // range sends a lookup straight to the files that can hold the answer.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 
+// Small projection of a single write for the Agents view. Keep tag transitions even when
+// List() folds neighboring edits together. Never copy the record body into a dashboard poll.
+struct AgentWrite
+{
+    uint64_t mnSeq = 0;
+    int64_t mnAtUS = 0;
+    tJotID mID = kInvalidJotID;
+    std::string msEditor, msOrigin, msCaption, msKind, msTopic, msProject;
+};
+
 struct HistoryEntry
 {
+    AgentWrite mWrite;
     uint64_t    mnSeq   = 0;
     int64_t     mnAtUS  = 0;        // wall clock at which the change was applied
     bool        mbDelete = false;
@@ -209,6 +220,7 @@ public:
     void ListTransaction(uint64_t nTxnID, std::vector<HistoryEntry>& outEntries) const;
 
     HistoryStats Stats() const;
+    std::vector<AgentWrite> AgentWrites(uint64_t nAfter) const;
 
     // All-time totals, plus the hours in [nFromUS, nToUS] that had any activity. No I/O: the tallies
     // are built by Open() from every file of the log and kept current by the sink methods.
@@ -296,6 +308,8 @@ private:
     // instead of the summary, which typically stays fixed across edits to tags or body. Empty means
     // nothing this coarse a check can see moved; the caller falls back to the plain summary/text clip.
     static std::string DescribeChange(const LastSeen* pPrev, const FlatJot& jot);
+    static void DescribeWrite(HistoryEntry& entry, const LastSeen* pPrev, const FlatJot& jot,
+                              const std::string& sCaption);
 
     // Re-captions a coalesced row to describe the whole run against the state it started from,
     // rather than leaving it showing only what its newest single mutation did.

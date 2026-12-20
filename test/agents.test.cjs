@@ -1,0 +1,163 @@
+// Run with node --test test/agents.test.cjs. Exercise the same reducer embedded in Loom.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, '../web/Agents.h'), 'utf8');
+const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
+    source.lastIndexOf(')AGENTS"')) + '\n({agentHosts,agentModel,saveAgentReply,dismissAgentMessage})',{URL});
+
+const now = 4_000_000;
+function event(secondsAgo, kind, extra={}) {
+    return {at:(now-secondsAgo*1000)*1000, agent:'builder', device:'lab', kind, ...extra};
+}
+
+test('concurrent runs, elapsed time across the left edge and expired heartbeats', () => {
+    const model = agentModel([
+        event(1,'finish',{task:'one'}), event(1000,'start',{task:'one'}),
+        event(30,'pulse',{task:'two'}), event(50,'start',{task:'two'}),
+        event(91,'start',{task:'three'})
+    ], now, 15, []);
+    assert.equal(model.list[0].active.length,1);
+    assert.equal(model.list[0].active[0].task,'two');
+    assert.equal(model.rows[0].duration,999000);
+    assert.equal(model.bands.length,2);
+    assert.ok(!model.rows.some(r=>r.kind==='pulse'));
+});
+
+test('shared edits and directed reports stay distinct, even on a shared IP', () => {
+    const events = [
+        event(12,'write',{id:7,seq:1}),
+        event(9,'write',{id:7,seq:2,agent:'reviewer'}),
+        event(3,'message',{to:'Reviewer',task:'review'})
+    ];
+    const {rows} = agentModel(events,now,60,[]);
+    assert.equal(rows[1].interval,3000);
+    assert.equal(rows[1].shared.key,rows[2].key);
+    assert.equal(rows[1].targetKey,undefined);
+    assert.equal(rows[0].targetKey,rows[1].key);
+    events.push(event(1,'start',{agent:'reviewer',device:'another lab',task:'other'}));
+    assert.equal(agentModel(events,now,60,[]).rows[1].targetKey,undefined);
+});
+
+test('phone queue, answer latency and device questions are separate', () => {
+    const events = [
+        event(120,'notify',{id:8,seq:1,summary:'Latest question'}),
+        event(90,'reply',{id:8,seq:2,agent:'user'}),
+        event(60,'question',{task:'build'}),
+        event(20,'answered',{task:'build'})
+    ];
+    const pending = [{id:8,tags:['notify'],summary:'Original title'}];
+    const open = agentModel(events.slice(0,1),now,60,pending);
+    assert.equal(open.inbox[0].summary,'Latest question');
+    assert.equal(open.nodes.get(open.rows[0].targetKey).device,'Jot mobile');
+    const closed = agentModel(events,now,60,[]);
+    assert.equal(closed.inbox.length,0);
+    assert.equal(closed.rows[0].response,40000);
+    assert.equal(closed.rows[2].response,30000);
+});
+
+test('open jots remain available even when history is empty', () => {
+    const open = agentModel([],now,60,[{id:1,tags:['status:needs-input'],summary:'Pick a date'}]);
+    assert.equal(open.inbox[0].kind,'ask');
+    assert.equal(open.list.length,1);
+    assert.equal(open.rows.length,0);
+});
+
+test('a fast dispatch keeps the latest instruction and orders equal timestamps by cursor', () => {
+    const model = agentModel([
+        event(1,'finish',{serial:2,id:7,task:'job'}),
+        event(1,'start',{serial:1,id:7,task:'job'}),
+        event(1,'claim',{seq:4,id:7,summary:'Original title'}),
+        event(1,'reply',{seq:3,id:7,summary:'Run tests'})
+    ],now,60,[]);
+    assert.equal(model.rows[0].duration,0);
+    assert.equal(model.rows[1].summary,'Run tests');
+    assert.ok(model.list.every(n=>!n.active.length));
+});
+
+test('reported and observed device names group multiple agents with a stable color', () => {
+    const aliases=agentHosts('| **studio** | .9 |', 'http://192.0.2.9:7700', 'studio');
+    const events=[
+        event(15,'start',{device:'studio',task:'build'}),
+        event(10,'start',{agent:'reviewer',device:null,origin:'::ffff:192.0.2.9',task:'review'})
+    ];
+    const original=agentModel(events,now,15,[],aliases);
+    assert.equal(original.devices.length,1);
+    assert.equal(original.devices[0].members.length,2);
+    const extra=event(1,'start',{device:'other',task:'other'});
+    const next=agentModel([...events,extra],now,15,[],aliases);
+    assert.equal(next.devices.find(d=>d.device==='studio').color,original.devices[0].color);
+});
+
+test('handoff moves a task and its project while preserving time on the source', () => {
+    const events=[
+        event(20,'start',{task:'build',project:'Loom',summary:'Compile',id:123}),
+        event(15,'message',{task:'build',to:'builder',to_device:'studio'}),
+        event(10,'handoff',{task:'build',to:'builder',to_device:'studio'}),
+        event(9,'pulse',{task:'build'}),
+        event(8,'finish',{task:'build'})
+    ];
+    const owner=(model,device)=>model.list.find(n=>n.device===device);
+    const before=agentModel(events.slice(0,2),now,15,[]);
+    assert.equal(owner(before,'lab').active.length,1);
+    const pending=agentModel(events,now,15,[]);
+    assert.equal(owner(pending,'lab').active.length,0);
+    assert.equal(owner(pending,'studio').incoming[0].project,'Loom');
+    assert.equal(pending.rows[0].duration,10000);
+    events.push(event(5,'pulse',{task:'build',device:'studio'}));
+    events.push(event(4,'handoff',{task:'build',device:'studio',to:'builder',to_device:'lab'}));
+    events.push(event(2,'pulse',{task:'build'}));
+    const resumed=agentModel(events,now,15,[]);
+    assert.equal(owner(resumed,'studio').active.length,0);
+    assert.equal(owner(resumed,'lab').active[0].id,123);
+    assert.equal(owner(resumed,'lab').active[0].summary,'Compile');
+});
+
+test('an answer from another device closes the question and shows the response time', () => {
+    const query=event(10,'question',{task:'build',reply_name:'agent-answer-1'});
+    const model=agentModel([query],now,60,[],new Map(),[
+        {id:now*1000,name:query.reply_name,origin:'192.0.2.3'}
+    ]);
+    assert.equal(model.inbox.length,0);
+    assert.equal(model.rows[0].kind,'deviceAnswer');
+    assert.equal(model.rows[0].agent,'You');
+    assert.equal(model.rows[0].targetKey,model.rows[1].key);
+    assert.equal(model.rows[0].response,10000);
+});
+
+test('a reply draft cannot change a newer jot revision and sends a conditional patch', async () => {
+    const e={kind:'notify',id:10,revision:11,jot:{}};
+    await assert.rejects(saveAgentReply(e,'yes',async()=>({id:10,updated:12})),{status:409});
+    const writes=[];
+    await saveAgentReply(e,'yes',async(path,options)=>{
+        if(!options)return {id:10,updated:11,text:'Original?',tags:['notify','todo']};
+        writes.push([path,JSON.parse(options.body)]);
+    });
+    assert.deepEqual(writes,[['/jots/10?expect_updated=11',{
+        text:'Original?\n\nyou: yes',tags:['todo','notify:seen','replied','reply:loom'],editor:'user'
+    }]]);
+});
+
+test('a message that needs nothing is FYI: listed last, shown by its latest entry, not waiting', () => {
+    const pending = [
+        {id:20,tags:['notify'],summary:'Image',text:'Make one.\n\nagent (lab): Done. https://x/a.png Nothing needed.'},
+        {id:21,tags:['notify'],summary:'Deploy',text:'Ship it?\n\nagent (lab): Staging or prod?'}
+    ];
+    const model = agentModel([event(5,'notify',{id:20,seq:1}),event(60,'notify',{id:21,seq:2})],now,60,pending);
+    assert.equal(JSON.stringify(model.inbox.map(e=>[e.id,!!e.fyi])),'[[21,false],[20,true]]');
+    assert.equal(model.inbox[1].summary,'Done. https://x/a.png Nothing needed.');
+    assert.equal(model.list.reduce((n,a)=>n+a.waiting.length,0),1);
+});
+
+test('Got it swaps notify for notify:seen with a conditional patch and touches nothing else', async () => {
+    const e={kind:'notify',id:10,revision:11,jot:{}};
+    await assert.rejects(dismissAgentMessage(e,async()=>({id:10,updated:12})),{status:409});
+    const writes=[];
+    await dismissAgentMessage(e,async(path,options)=>{
+        if(!options)return {id:10,updated:11,text:'x',tags:['todo','notify']};
+        writes.push([path,options.method,JSON.parse(options.body)]);
+    });
+    assert.deepEqual(writes,[['/jots/10?expect_updated=11','PATCH',{tags:['todo','notify:seen'],editor:'user'}]]);
+});

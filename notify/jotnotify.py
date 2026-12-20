@@ -191,7 +191,8 @@ def fetch_notes(loom_url):
         msg = message_of(text)
         note = {"id": int(j["id"]), "title": title, "text": clip(msg, NOTE_CHARS),
                 "from": str(j.get("editor") or "")[:40],
-                "at": int((j.get("updated") or j["id"]) / 1e6)}
+                "at": int((j.get("updated") or j["id"]) / 1e6),
+                "revision": j.get("updated") or j["id"]}
         if note["text"] != text:
             note["full"] = clip(text, FULL_CHARS)   # behind "Show all" on the page
         notes.append(note)
@@ -309,19 +310,19 @@ def mark_seen(loom_url, tid):
     retag(loom_url, tid, lambda tags: seen_tags(tags) if NOTE_TAG in tags else None)
 
 
-def add_reply(loom_url, tid, reply):
+def add_reply(loom_url, tid, reply, revision=None):
     """Answer an agent's message: "you: <reply>" goes under its text, and notify becomes notify:seen
     plus replied. Signed as the user, so the history shows who answered."""
     def change(j):
         tags = j.get("tags") or []
-        if NOTE_TAG not in tags:
+        if NOTE_TAG not in tags or (revision is not None and revision != (j.get("updated") or tid)):
             return None
-        tags = seen_tags(tags)
+        tags = [t for t in seen_tags(tags) if t != "reply:loom"]
         if REPLY_TAG not in tags:
             tags.append(REPLY_TAG)
         text = (j.get("text") or "").rstrip()
         return {"text": text + "\n\nyou: " + reply, "tags": tags, "editor": "user"}
-    edit(loom_url, tid, change)
+    return edit(loom_url, tid, change)
 
 
 def retag(loom_url, tid, change):
@@ -334,19 +335,21 @@ def retag(loom_url, tid, change):
 
 def edit(loom_url, tid, change):
     """PATCH a jot with change(jot), a dict of the fields to replace; None leaves it alone. Guarded by
-    expect_updated, so a concurrent edit is reported, not overwritten."""
+    expect_updated, so a concurrent edit is reported, not overwritten. Return whether a patch
+    was sent successfully."""
     base = loom_url.rstrip("/")
     with urllib.request.urlopen(f"{base}/jots/{tid}", timeout=10) as r:
         j = json.load(r)
     body = change(j)
     if body is None:
-        return
+        return False
     expect = j.get("updated") or j["id"]
     req = urllib.request.Request(f"{base}/jots/{tid}?expect_updated={expect}", method="PATCH",
                                  data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10):
         pass
+    return True
 
 
 def take_actions(notify_dir, state, open_ids, now, loom_url=None, note_ids=()):
@@ -390,8 +393,13 @@ def take_actions(notify_dir, state, open_ids, now, loom_url=None, note_ids=()):
                     if action == "seen":
                         mark_seen(loom_url, tid)
                     else:
-                        add_reply(loom_url, tid, reply.strip()[:REPLY_CHARS])
-                        # jotdispatch starts an agent for each of these; only replies made here count
+                        revision = a.get("revision")
+                        if revision is not None and (type(revision) is not int or revision <= 0):
+                            continue
+                        text = reply.strip()[:REPLY_CHARS]
+                        if not add_reply(loom_url, tid, text, revision):
+                            continue
+                        # The same queue also receives legacy phone actions with no revision.
                         state["replies"] = (state.get("replies", []) + [{"id": tid, "at": int(now)}])[-MAX_REPLIES:]
                     seen.add(tid)
                 except (OSError, ValueError, KeyError) as e:

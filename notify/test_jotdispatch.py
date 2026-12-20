@@ -130,12 +130,46 @@ class ClaimAndFinalize(unittest.TestCase):
         self.assertEqual(f.j["tags"], ["todo", "notify"])
         self.assertTrue(f.j["text"].endswith("agent (here): stopped without reporting back (exit 1)."))
 
+    def test_stale_phone_work_cannot_claim_a_loom_reply(self):
+        f = FakeLoom(jot("a question\n\nyou: wait", ["replied", "reply:loom"]))
+        with mock.patch.object(jd.jn, "edit", f.edit):
+            self.assertFalse(jd.claim("x", 7))
+            self.assertEqual(f.j["tags"], ["replied", "reply:loom"])
+            self.assertTrue(jd.claim("x", 7, allow_loom_reply=True))
+            self.assertEqual(f.j["tags"], [jd.WORKING])
+
     def test_finalize_leaves_a_finished_jot_alone(self):
         done = jot("q\n\nyou: go\n\nagent (here): merged", ["todo", "notify"])
         f = FakeLoom(dict(done))
         with mock.patch.object(jd.jn, "edit", f.edit):
             jd.finalize("x", 7, "here", "exit 0")
         self.assertEqual(f.j, done)
+
+
+class RunReports(unittest.TestCase):
+    def test_local_lifecycle(self):
+        args = types.SimpleNamespace(loom="http://example.invalid", local_name="desktop", timeout=60,
+                                     claude="claude", model=None, loom_mcp="mcp", runs_dir=".", notes_file=None)
+        with mock.patch.object(jd.agentrun, "start") as start, mock.patch.object(jd, "report") as report:
+            start.return_value.wait.side_effect = [jd.subprocess.TimeoutExpired("claude", 20), 0]
+            code, _ = jd.run_local(args, 7, "test")
+            self.assertEqual(code, 0)
+            self.assertEqual([c.args[-1] for c in report.call_args_list], ["start", "pulse", "finish"])
+            self.assertEqual(report.call_args.args[2], "desktop")
+
+    def test_remote_lifecycle(self):
+        args = types.SimpleNamespace(loom="http://example.invalid", runners={"lab": "http://lab"},
+                                     timeout=60, runner_token="secret")
+        with mock.patch.object(jd, "http_json") as http, mock.patch.object(jd, "report") as report, \
+                mock.patch.object(jd.time, "sleep"):
+            http.side_effect = [{"run": "job"}, {"state": "running"}, {"state": "done", "exit": 1}]
+            self.assertEqual(jd.run_remote(args, "lab", 7, "test"), (1, "job"))
+            self.assertEqual([c.args[-1] for c in report.call_args_list], ["start", "pulse", "fail"])
+            self.assertEqual(report.call_args.args[2:4], ("lab", "job"))
+
+    def test_reporting_failure_does_not_abort_dispatch(self):
+        with mock.patch.object(jd.urllib.request, "urlopen", side_effect=OSError("offline")):
+            jd.report("http://example.invalid", 7, "lab", "job", "start")
 
 
 class Runner(unittest.TestCase):

@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -77,16 +78,16 @@ def choose_host(jot, local, runners, gpu_runner=None):
     return local
 
 
-def claim(loom, jid):
+def claim(loom, jid, allow_loom_reply=False):
     """replied -> agent:working; False if somebody already took it (no replied tag)."""
     took = []
 
     def change(j):
         tags = j.get("tags", [])
-        if jn.REPLY_TAG not in tags:
+        if jn.REPLY_TAG not in tags or ("reply:loom" in tags and not allow_loom_reply):
             return None
         took.append(True)
-        return {"tags": [t for t in tags if t != jn.REPLY_TAG] + [WORKING], "editor": "claude"}
+        return {"tags": [t for t in tags if t not in (jn.REPLY_TAG, "reply:loom")] + [WORKING], "editor": "claude"}
     jn.edit(loom, jid, change)
     return bool(took)
 
@@ -111,17 +112,42 @@ def http_json(method, url, token, body=None, timeout=15):
         return json.load(r)
 
 
+def report(loom, jid, host, name, kind):
+    """Best effort only. A telemetry outage must never trigger a retry on a second machine."""
+    body = {"id": jid, "agent": "claude", "device": host, "task": name, "kind": kind}
+    try:
+        req = urllib.request.Request(loom.rstrip("/") + "/agents", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=2):
+            pass
+    except (OSError, ValueError):
+        pass
+
+
 def run_local(args, jid, prompt):
     if args.notes_file and os.path.exists(args.notes_file):
         with open(args.notes_file, encoding="utf-8") as f:
             prompt += "\n\nNotes for this machine:\n" + f.read().strip()
-    run_dir = os.path.join(args.runs_dir, agentrun.run_name(jid))
+    name = agentrun.run_name(jid)
+    run_dir = os.path.join(args.runs_dir, name)
     proc = agentrun.start(agentrun.command(args.claude, args.loom_mcp, args.model), prompt, run_dir)
-    return agentrun.wait(proc, args.timeout), run_dir
+    deadline = time.monotonic() + args.timeout
+    report(args.loom, jid, args.local_name, name, "start")
+    while (left := deadline - time.monotonic()) > 20:
+        try:
+            code = proc.wait(timeout=20)
+            break
+        except subprocess.TimeoutExpired:
+            report(args.loom, jid, args.local_name, name, "pulse")
+    else:
+        code = agentrun.wait(proc, max(0, left))
+    report(args.loom, jid, args.local_name, name, "finish" if code == 0 else "fail")
+    return code, run_dir
 
 
-def run_remote(args, url, jid, prompt):
+def run_remote(args, host, jid, prompt):
     """Start on the runner and wait for it. Raises OSError if the runner can't be reached."""
+    url = args.runners[host]
     deadline = time.time() + args.timeout + 120
     while True:
         try:
@@ -131,6 +157,7 @@ def run_remote(args, url, jid, prompt):
             if e.code != 409 or time.time() > deadline:
                 raise
             time.sleep(30)    # busy with another run
+    report(args.loom, jid, host, name, "start")
     while time.time() < deadline:
         time.sleep(20)
         try:
@@ -139,27 +166,30 @@ def run_remote(args, url, jid, prompt):
             log(f"jotdispatch: polling {name}: {e}")
             continue
         if st.get("state") == "done":
+            report(args.loom, jid, host, name, "finish" if st.get("exit") == 0 else "fail")
             return st.get("exit"), name
+        report(args.loom, jid, host, name, "pulse")
+    report(args.loom, jid, host, name, "fail")
     return None, name
 
 
-def dispatch(args, jid):
+def dispatch(args, jid, allow_loom_reply=False):
     jot = get_jot(args.loom, jid)
     if jn.REPLY_TAG not in jot.get("tags", []):
         log(f"jotdispatch: {jid} is no longer tagged {jn.REPLY_TAG}; someone has it")
         return
     host = choose_host(jot, args.local_name, args.runners, args.gpu_runner)
     try:
-        took = claim(args.loom, jid)
+        took = claim(args.loom, jid, allow_loom_reply)
     except urllib.error.HTTPError:    # edited meanwhile: once more, on a fresh read
-        took = claim(args.loom, jid)
+        took = claim(args.loom, jid, allow_loom_reply)
     if not took:
         return
     log(f"jotdispatch: {jid} -> {host}")
     extra = ""
     if host != args.local_name:
         try:
-            code, where = run_remote(args, args.runners[host], jid, PROMPT.format(
+            code, where = run_remote(args, host, jid, PROMPT.format(
                 id=jid, host=host, extra=extra, working=WORKING))
         except (OSError, ValueError, KeyError) as e:
             log(f"jotdispatch: runner {host} failed ({e}); running here")
@@ -222,7 +252,7 @@ def main():
     os.makedirs(args.runs_dir, exist_ok=True)
 
     if args.dispatch:
-        dispatch(args, args.dispatch)
+        dispatch(args, args.dispatch, allow_loom_reply=True)
         return
     state_path = os.path.join(args.state_dir, "state.json")
     log(f"jotdispatch: watching {args.replies_from}; runners: {', '.join(args.runners) or 'none'}")

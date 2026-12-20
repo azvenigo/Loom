@@ -310,6 +310,24 @@ namespace
                                    "'txn' - a group restore has no single revision to check."}}}
             }, json::array()));
 
+        tools.push_back(Tool("loom_signal",
+            "Report visible work to Loom's Agents dashboard. Use a unique task name per run, "
+            "start then pulse every 30s while active, finish or fail when done. Report a local "
+            "question with question, check reply_name with loom_get for the human answer, then "
+            "report answered. For a notify or triage jot, read the answer on that jot. Use handoff "
+            "with to and to_device to transfer the same task. A message records communication "
+            "without transfer. No delivery, private reasoning or secrets. Optional and transient.",
+            json{
+                {"agent", Str("Your agent name.")}, {"device", Str("Runner name, defaults to connection address.")},
+                {"task", Str("Stable run identifier, up to 80 bytes.")},
+                {"project", Str("Optional project name. Keep task stable across a handoff.")},
+                {"to_device", Str("Destination device for a handoff or directed message.")},
+                {"kind", {{"type","string"},{"enum",{"start","pulse","finish","fail","message","handoff","question","answered"}}}},
+                {"summary", Str("Short public activity label, up to 320 bytes.")},
+                {"to", Str("Recipient agent name for a message.")},
+                {"id", {{"type","integer"},{"description","Related jot id."}}}
+            }, json::array({"agent","task","kind"})));
+
         return tools;
     }
 
@@ -737,7 +755,7 @@ namespace
         return ToolFailure("Unknown tool: " + sName);
     }
 
-    json HandleOne(Ops& ops, JotStore& store, History* pHistory, const Journal* pJournal,
+    json HandleOne(AgentFeed& feed, Ops& ops, JotStore& store, History* pHistory, const Journal* pJournal,
                    const std::string& sOrigin, const json& msg, bool& outbIsNotification)
     {
         outbIsNotification = false;
@@ -809,8 +827,24 @@ namespace
             const json args = (params.contains("arguments") && params["arguments"].is_object())
                             ? params["arguments"] : json::object();
 
-            return RpcResult(id, CallTool(ops, store, pHistory, pJournal, sOrigin,
-                                         params["name"].get<std::string>(), args));
+            const auto name = params["name"].get<std::string>();
+            if (name == "loom_signal")
+            {
+                std::string response;
+                const auto error = feed.Report(args.dump(), sOrigin, response);
+                return RpcResult(id, error.empty() ? ToolText(response) : ToolFailure(error));
+            }
+            const auto start = LOOMTIME::NowMicros();
+            auto result = CallTool(ops, store, pHistory, pJournal, sOrigin, name, args);
+            if (!result.value("isError", false) && (name == "loom_get" || name == "loom_search"
+                || name == "loom_links" || name == "loom_history" || name == "loom_tags"
+                || name == "loom_tag_drift" || name == "loom_stats"))
+            {
+                const auto jot = name == "loom_get" && args.contains("id") && args["id"].is_number_integer()
+                               ? args["id"].get<int64_t>() : 0;
+                feed.Observe(name, sOrigin, LOOMTIME::NowMicros() - start, jot);
+            }
+            return RpcResult(id, std::move(result));
         }
 
         // Loom exposes tools only. Answering these with empty lists rather than "method not found"
@@ -838,7 +872,7 @@ std::string McpHandler::Handle(const std::string& sRequestJson, const std::strin
         for (const json& one : msg)
         {
             bool bNotification = false;
-            json r = HandleOne(mOps, mStore, mpHistory, mpJournal, sOrigin, one, bNotification);
+            json r = HandleOne(mAgents, mOps, mStore, mpHistory, mpJournal, sOrigin, one, bNotification);
             if (!bNotification)
                 out.push_back(std::move(r));
         }
@@ -846,6 +880,6 @@ std::string McpHandler::Handle(const std::string& sRequestJson, const std::strin
     }
 
     bool bNotification = false;
-    json r = HandleOne(mOps, mStore, mpHistory, mpJournal, sOrigin, msg, bNotification);
+    json r = HandleOne(mAgents, mOps, mStore, mpHistory, mpJournal, sOrigin, msg, bNotification);
     return bNotification ? std::string() : r.dump();
 }
