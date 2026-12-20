@@ -22,6 +22,8 @@ import sys
 prompt = sys.stdin.read()
 print("args", len(sys.argv), "prompt", prompt.splitlines()[0])
 print("notes" if "Notes for this machine" in prompt else "no notes")
+import os
+print("oauth", os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))
 sys.exit(3)
 """
 
@@ -148,7 +150,10 @@ class Runner(unittest.TestCase):
         with open(notes, "w") as f:
             f.write("publish to /srv/out\n")
         self.token = "t" * 40
+        with open(os.path.join(d, agentrunner.OAUTH_FILE), "w") as f:
+            f.write("sk-oauth-test\n")
         args = types.SimpleNamespace(claude=claude, model=None, loom_mcp="http://loom/mcp",
+                                     token_file=os.path.join(d, "agent-runner.token"),
                                      runs_dir=os.path.join(d, "runs"), notes_file=notes, timeout=30, log_file=None)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), agentrunner.make_handler(agentrunner.Runner(args), self.token))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -169,6 +174,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(st["exit"], 3)
         self.assertIn("prompt do the thing", st["tail"])
         self.assertIn("notes", st["tail"].split("\n")[1])
+        self.assertIn("oauth sk-oauth-test", st["tail"])   # the long-lived login, when there is one
 
     def test_needs_the_token_and_a_good_body(self):
         for token, body in (("wrong" * 10, {"id": 7, "prompt": "x"}), (self.token, {"id": "7", "prompt": "x"}),
