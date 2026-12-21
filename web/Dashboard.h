@@ -2082,7 +2082,7 @@ R"HTML(
        due date, and stops being one the moment none of those apply.</p>
 
     <h3>Tabs</h3>
-    <p><b>Aether</b> - a map of your computers and agents, with a colored token for each project that travels the roads between them.
+    <p><b>Aether</b> - a map of your computers and agents, with a colored ship for each project that travels between them.
        Point at a token to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
        Click the centre to answer what is waiting on you. Sample data sends nothing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,

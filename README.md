@@ -242,28 +242,31 @@ prints its own peak, which is what keeps the rows from being read against each o
 
 ### Aether
 
-Open the **Aether** tab to see what your agents are doing. You sit at the centre. Each computer
-appears around you, with an icon that matches its role in the `home-inventory` jot or its name.
-That computer's agents are shown beneath it, each with its own mark. An active agent glows, has a
+Open the **Aether** tab to see what your agents are doing. You sit at the centre of open
+space. Each computer is a station around you, with an icon that matches its role in the `home-inventory` jot or its name.
+That computer's agents are docked beneath it, each with its own mark. An active agent glows, has a
 spinning ring and takes the color of the project it is working on. An agent that is waiting on you
 pulses amber. An idle agent is pale and dimmed. Under each computer, a short line names the project
 and the work of each busy agent.
 
-Roads join you to every computer and the computers to each other. Each project is a token with its
-own color and icon, the same in every browser. The token sits on the computer where the project is
-being worked on, rides the road while it is handed over, and comes to rest beside you when it waits
-for your answer (`?`) or is stuck (`!`). Moving dots run out along the road to work under way, and
-in along the road from an agent that asked you something. A project that waits on you while an agent
-works on it elsewhere has two tokens. A quiet project stays where it was last worked on for a day.
+Each project is a ship with its own color and icon, the same in every browser. The ship circles
+the station where the project is being worked on, engine lit. It flies from one place to the next
+while it is handed over, and holds beside you when it waits for your answer (`?`) or is stuck (`!`).
+Moving dots mark its course: from you to the work under way, and back to you from an agent that asked
+you something. A project that waits on you while an agent works on it elsewhere has two ships. A quiet
+project stays docked where it was last worked on for a day.
+
+**Projects**, the list beside the map, names every project with its color, icon and state. The ones
+that need you come first. Point at one to pick out its ships, and click it to open the details.
 
 A jot belongs to the project that its topical tags name. When it has several, the one its name or
 summary mentions wins. Work on a project shows when an agent writes to Loom or reports a run, so an
 agent that never touches Loom is not on the map.
 
-Point at a token, and a card beside it shows its state and the jots to open: the ones behind this
+Point at a ship, and a card beside it shows its state and the jots to open: the ones behind this
 task, the project's open to-dos and its recent jots. The map holds still while the card is open.
 Point at anything else, and the panel above the map says what the thing is, how it is doing and
-whether it needs you. On a phone, tap instead. Click or tap a token, a computer, an agent, a line
+whether it needs you. On a phone, tap instead. Click or tap a ship, a computer, an agent, a course
 or the centre to open the details and reply. The **?** button shows the map key, a small card of symbols beside
 the map. Point at a symbol to see what it means. The clock icon shows the timeline and the event stream.
 
