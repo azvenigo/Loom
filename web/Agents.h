@@ -269,6 +269,11 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
       else if(tags.includes('replied'))stage=tags.includes('reply:loom')?'saved':'queued';
       else if(tags.includes('notify'))stage=fyi?'done':'yours';
       else if(tags.includes('notify:seen'))stage=fyi?'done':'read';
+    }else{
+      // Loom loads every jot a reply waits on or a message is out for. One it did not load has
+      // neither any more: its reply was taken or dismissed, so an old reply event proves nothing.
+      if(stage==='queued'||stage==='saved')stage='done';
+      else if(stage==='yours')stage='read';
     }
     if(stage==='running'&&now-pulse>180000)stage='stalled';
     const child=todos.filter(c=>(c.links||[]).includes(id)&&(c.tags||[]).includes('todo')&&!c.tags.includes('status:done')&&c.id/1000>=replyAt)
@@ -276,12 +281,14 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
     if(child&&['yours','read','done'].includes(stage)){stage='passed';holder='todo';hop('Todo',child.id/1000);t=Math.max(t,child.id/1000);}
     if(!stage)continue;
     const age=now-t;
+    // A todo someone has since edited is being worked on: passed on, not stuck.
+    const worked=!!child&&(child.updated||child.id)-child.id>60e6;
     const stuck=stage==='saved'?'Your reply is saved in Loom only. Agents start from Jot replies, so send it from Jot.':
       stage==='queued'&&age>6*3600000?'Never picked up. The dispatcher skips replies older than 6 hours; reply again from Jot.':
       stage==='queued'&&age>600000?'Waiting '+agentDuration(age)+' for the dispatcher. It may be at its hourly cap or not running.':
       stage==='stalled'?'The run on '+holder+' stopped reporting.':
       stage==='failed'?'The run on '+holder+' failed.':
-      stage==='passed'&&age>1800000?'Left as a todo ('+(child.summary||child.name)+'). Nothing picks those up; reply in Jot to hand it on.':'';
+      stage==='passed'&&age>1800000&&!worked?'Left as a todo ('+(child.summary||child.name)+'). Nothing picks those up; reply in Jot to hand it on.':'';
     threads.push({id,stage,holder,asked,said,from,t,trail,fyi,stuck,child:child||null,
       title:j?.summary||j?.name||title||asked||'Jot '+id,open:stage!=='done'});
   }

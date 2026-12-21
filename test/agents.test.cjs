@@ -256,3 +256,24 @@ test('the sky shows each computer, its agents, a bead per task and what waits on
     assert.ok(sky.H>sky.W*.4);
     assert.ok(agentSky(m,now,{width:380}).H>380);
 });
+
+test('an old reply on a jot that no longer carries replied is not queued', () => {
+    const ev = [event(9000,'notify',{id:12,seq:1,summary:'How replies work'}),event(8000,'reply',{id:12,seq:2,summary:'thanks'})];
+    let m = agentModel(ev,now,60,[],new Map(),[],[{id:99,tags:['notify']}],[]);
+    assert.equal(m.threads.find(t=>t.id===12).stage,'done');
+    assert.ok(!m.inbox.some(e=>e.kind==='stuck'));
+    m = agentModel(ev,now,60,[],new Map(),[],[{id:12,tags:['replied']}],[]);
+    assert.equal(m.threads.find(t=>t.id===12).stage,'queued');
+});
+
+test('a linked todo that someone has worked on is passed on, not stuck', () => {
+    const ev = [event(9000,'notify',{id:13,seq:1,summary:'Can agents reach me?'}),event(8000,'reply',{id:13,seq:2,summary:'build it'})];
+    const filed = (now-7990*1000)*1000;
+    const todo = {id:filed,tags:['todo','for:agent'],summary:'Build the dispatcher',links:[13]};
+    let th = agentModel(ev,now,60,[],new Map(),[],[],[todo]).threads.find(t=>t.id===13);
+    assert.equal(th.stage,'passed');
+    assert.match(th.stuck,/Nothing picks those up/);
+    th = agentModel(ev,now,60,[],new Map(),[],[],[{...todo,updated:filed+3600e6}]).threads.find(t=>t.id===13);
+    assert.equal(th.stage,'passed');
+    assert.equal(th.stuck,'');
+});
