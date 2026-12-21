@@ -134,6 +134,8 @@ mark{background:var(--mark);color:inherit;border-radius:2px}
 #vSummary{font-size:20px;font-weight:650;color:var(--ink);line-height:1.3;overflow-wrap:anywhere}
 #vName{font:12.5px var(--mono);color:var(--faint);margin-top:4px}
 #vText{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:14px;color:var(--body)}
+#vReply .btn{padding:11px 18px}
+#vReply:not(:empty){margin-top:18px;padding:14px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
 #vTags{margin-top:14px}
 #vMeta{font:12px var(--mono);color:var(--faint);margin-top:14px}
 .acts{display:flex;gap:10px;margin-top:22px}
@@ -178,7 +180,7 @@ body:has(.inbox-only-a) #fab,body:has(.inbox-only-a) #q{display:none}
   <div class="sbar"><button data-close>&#8249; Back</button><span class="ttl"></span><button id="vEdit">Edit</button></div>
   <div class="sbody">
     <div id="vSummary"></div><div id="vName"></div>
-    <div id="vText"></div><div id="vTags" class="foot"></div><div id="vMeta"></div>
+    <div id="vText"></div><div id="vReply"></div><div id="vTags" class="foot"></div><div id="vMeta"></div>
     <div class="acts"><button class="btn good" id="vDone">Mark done</button></div>
   </div>
 </section>
@@ -330,6 +332,9 @@ async function showJot(id){
     $('#vTags').innerHTML=(j.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join('');
     $('#vMeta').textContent=(j.updated?D(j.updated).toLocaleString():'')+(j.editor?' · '+j.editor:'');
     $('#vDone').style.display=isTodo(j)?'':'none';
+    const target=agentReplyTarget(j);
+    $('#vReply').replaceChildren(...(target?[agentReplyForm(target,{request:api,field:'f',button:'btn',
+      onFail:err=>toast(err.message,true),onSent:text=>{toast(text);close($('#view'));load();}})]:[]));
     open('#view');$('#view .sbody').scrollTop=0;
   }catch(e){fail(e);}
 }

@@ -16,7 +16,7 @@ public:
     AgentFeed();
     std::string Report(const std::string& sBody, const std::string& sOrigin, std::string& outResult);
     void Observe(const std::string& sTool, const std::string& sOrigin, int64_t nDurationUS,
-                 int64_t nJotID);
+                 int64_t nJotID, const std::string& sClient = {});
     std::string Snapshot(const History* pHistory, int64_t nTriageStart, uint64_t nAfter,
                          uint64_t nSince, int64_t nEpoch, const std::string& sHost = {}) const;
 

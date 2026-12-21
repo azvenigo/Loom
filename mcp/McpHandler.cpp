@@ -756,7 +756,8 @@ namespace
     }
 
     json HandleOne(AgentFeed& feed, Ops& ops, JotStore& store, History* pHistory, const Journal* pJournal,
-                   const std::string& sOrigin, const json& msg, bool& outbIsNotification)
+                   const std::string& sOrigin, const std::string& sClient, const json& msg,
+                   bool& outbIsNotification)
     {
         outbIsNotification = false;
 
@@ -842,7 +843,7 @@ namespace
             {
                 const auto jot = name == "loom_get" && args.contains("id") && args["id"].is_number_integer()
                                ? args["id"].get<int64_t>() : 0;
-                feed.Observe(name, sOrigin, LOOMTIME::NowMicros() - start, jot);
+                feed.Observe(name, sOrigin, LOOMTIME::NowMicros() - start, jot, sClient);
             }
             return RpcResult(id, std::move(result));
         }
@@ -858,7 +859,8 @@ namespace
     }
 }
 
-std::string McpHandler::Handle(const std::string& sRequestJson, const std::string& sOrigin)
+std::string McpHandler::Handle(const std::string& sRequestJson, const std::string& sOrigin,
+                               const std::string& sClient)
 {
     json msg = json::parse(sRequestJson, nullptr, false);
     if (msg.is_discarded())
@@ -872,7 +874,8 @@ std::string McpHandler::Handle(const std::string& sRequestJson, const std::strin
         for (const json& one : msg)
         {
             bool bNotification = false;
-            json r = HandleOne(mAgents, mOps, mStore, mpHistory, mpJournal, sOrigin, one, bNotification);
+            json r = HandleOne(mAgents, mOps, mStore, mpHistory, mpJournal, sOrigin, sClient, one,
+                               bNotification);
             if (!bNotification)
                 out.push_back(std::move(r));
         }
@@ -880,6 +883,6 @@ std::string McpHandler::Handle(const std::string& sRequestJson, const std::strin
     }
 
     bool bNotification = false;
-    json r = HandleOne(mAgents, mOps, mStore, mpHistory, mpJournal, sOrigin, msg, bNotification);
+    json r = HandleOne(mAgents, mOps, mStore, mpHistory, mpJournal, sOrigin, sClient, msg, bNotification);
     return bNotification ? std::string() : r.dump();
 }

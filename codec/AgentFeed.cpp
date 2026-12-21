@@ -63,12 +63,40 @@ std::string AgentFeed::Report(const std::string& sBody, const std::string& sOrig
     return {};
 }
 
-void AgentFeed::Observe(const std::string& sTool, const std::string& sOrigin, int64_t nDurationUS,
-                        int64_t nJotID)
+namespace
 {
-    // A read has no declared editor. Never infer an identity from the last writer on that IP,
-    // or keep query text, arguments, credentials or tool output.
-    json e = {{"kind", "read"}, {"agent", "MCP client"}, {"origin", sOrigin},
+    // The product name a client declares in its User-Agent ("some-agent/1.2 (cli)" is "some-agent").
+    // An HTTP library's default says nothing about who is using it, so it counts as undeclared.
+    std::string ClientName(const std::string& sUserAgent)
+    {
+        const std::string s = sUserAgent.substr(0, sUserAgent.find_first_of("/ ("));
+        if (s.empty() || s.size() > 40)
+            return {};
+        std::string sLower;
+        for (const char c : s)
+        {
+            const bool bAlpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+            if (!bAlpha && !(c >= '0' && c <= '9') && c != '-' && c != '_' && c != '.')
+                return {};
+            sLower.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c);
+        }
+        for (const char* p : { "mozilla", "node", "node-fetch", "undici", "axios", "bun", "deno", "curl", "wget",
+                               "reqwest", "go-http-client", "okhttp", "java", "python-httpx", "python-requests",
+                               "python-urllib", "python", "aiohttp" })
+            if (sLower == p)
+                return {};
+        return s;
+    }
+}
+
+void AgentFeed::Observe(const std::string& sTool, const std::string& sOrigin, int64_t nDurationUS,
+                        int64_t nJotID, const std::string& sClient)
+{
+    // A read has no declared editor, only the name its client sends with the request. Never infer an
+    // identity from the last writer on that IP, or keep query text, arguments, credentials or tool
+    // output.
+    const auto sName = ClientName(sClient);
+    json e = {{"kind", "read"}, {"agent", sName.empty() ? "MCP client" : sName}, {"origin", sOrigin},
               {"at", LOOMTIME::NowMicros()}, {"summary", sTool}, {"duration_us", nDurationUS}};
     if (nJotID > 0) e["id"] = nJotID;
     Append(e.dump());

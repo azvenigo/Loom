@@ -70,7 +70,10 @@ public:
     // jot the message writes, alongside the `editor` the caller declared for itself; see
     // Jot::msOrigin. Empty is legal and means "no transport that could tell", which is what the
     // tests and any future stdio front end pass.
-    std::string Handle(const std::string& sRequestJson, const std::string& sOrigin = {});
+    //
+    // sClient is the User-Agent the client sent, if any. It only names the reader in the agent feed.
+    std::string Handle(const std::string& sRequestJson, const std::string& sOrigin = {},
+                       const std::string& sClient = {});
     AgentFeed& Agents() { return mAgents; }
 
 private:

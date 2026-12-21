@@ -274,6 +274,7 @@ int main()
         Check(next["events"].size() == 1 && next["events"][0]["summary"] == "loom_search"
               && next.dump().find("private search phrase") == std::string::npos,
               "the cursor returns just the new observation without search contents");
+        Check(next["events"][0]["agent"] == "MCP client", "a client that gives no name stays unnamed");
         const auto reset = json::parse(monitor.Agents().Snapshot(nullptr, 0, 0, 999, 0));
         Check(reset["events"].size() == 2, "a stale process cursor gets a fresh window");
         signal["kind"] = "handoff";
@@ -291,6 +292,32 @@ int main()
               "the question reporter and dashboard receive the same reply address");
         Check(follow["events"][1]["project"] == "Loom" && follow["events"][1]["to_device"] == "workstation",
               "handoff keeps its project and destination device");
+    }
+
+    Section("a read is named by the client's own User-Agent");
+    {
+        McpHandler monitor(ops, store);
+        const std::string sRead = json{{"jsonrpc","2.0"},{"id",1},{"method","tools/call"},
+            {"params",{{"name","loom_stats"},{"arguments",json::object()}}}}.dump();
+        const auto named = [&](const std::string& sClient)
+        {
+            monitor.Handle(sRead, "192.0.2.1", sClient);
+            const auto all = json::parse(monitor.Agents().Snapshot(nullptr, 0, 0, 0, 0));
+            std::string sNewest;
+            int64_t nNewest = -1;
+            for (const auto& e : all["events"])
+                if (e.value("serial", int64_t{0}) > nNewest)
+                {
+                    nNewest = e.value("serial", int64_t{0});
+                    sNewest = e.value("agent", std::string{});
+                }
+            return sNewest;
+        };
+        Check(named("some-agent/1.2.3 (cli)") == "some-agent", "the product name, without version or comment");
+        Check(named("node") == "MCP client", "an HTTP library is not a name");
+        Check(named("Mozilla/5.0 (X11)") == "MCP client", "nor is a browser");
+        Check(named("<b>x</b>") == "MCP client", "nor is anything with markup in it");
+        Check(named(std::string(200, 'a')) == "MCP client", "nor is anything oversized");
     }
 
     Section("history and restore over MCP");

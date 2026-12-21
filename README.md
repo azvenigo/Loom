@@ -251,23 +251,30 @@ project and the work of each busy agent.
 
 Each conversation jot is a task. It is drawn as a thread from you through the machines it has
 passed, with a bead on the machine that holds it now. The thread animates while the task moves
-and turns red when the task is stuck. Tap a computer, an agent, a bead or the centre to open the
-details and reply. The clock icon shows the timeline and the event stream.
+and turns red when the task is stuck.
+
+Point at anything on the map, and the panel above it says what the thing is, how it is doing and
+whether it needs you. On a phone, tap instead. Click or tap a computer, an agent, a line, a bead or
+the centre to open the details and reply. The **?** button shows the map key: what each icon, color,
+line and dot means. The clock icon shows the timeline and the event stream.
 
 Device labels come from reports, the server hostname, the `home-inventory` jot or exact address
 notes in the access list.
 
 **Waiting on you** collects triage questions, messages tagged `notify`, and questions that
-devices report. Tap the centre to see them. You can reply from the Agents tab or from
-**Waiting** on Loom's phone page at `/m`. Loom saves your reply to the jot, or to the address
-the question gave.
+devices report. Tap the centre to see them. Each card shows the whole question. **Show background**
+opens the rest of the conversation and the linked jots inside the card, with any page they link to.
+You can reply from the Agents tab, from **Waiting** on Loom's phone page at `/m`, or from the jot
+itself in either place. A jot tagged `for:human` has a reply box too. Loom saves your reply to the
+jot, or to the address the question gave.
 
 The Jot mobile app still handles `notify` pushes, and a reply there starts the phone dispatcher.
 
-To start an agent with a reply typed in Loom, open Loom once from the Loom link on Jot's page.
-That link passes Jot's address and key in the URL fragment. Loom keeps them in the browser,
+To start an agent with a reply typed in Loom, open Loom once from the Loom link on Jot's page, or
+choose **Connect** under a reply box and paste the address you open Jot with. The link passes Jot's address and key in the URL fragment. Loom keeps them in the browser,
 never on the server, and posts your replies to Jot's `/jot/remind`. Without the key, a reply is
-saved in Loom only. **Preview** uses sample events. Sound starts off.
+saved in Loom only, and the reply box says so before you send. **Sample data** uses made-up events.
+Sound starts off.
 
 A task can be stuck in several ways:
 
@@ -280,8 +287,9 @@ An agent started by the dispatcher can pass a task to another machine. It keeps 
 and tags it `handoff:<machine>`, and the dispatcher then runs an agent there, at most three
 times per reply.
 
-Loom knows about writes signed by an editor, MCP reads by connection address, triage and
-tasks reported by the reply dispatcher. Addresses can represent proxies or multiple
+Loom knows about writes signed by an editor, MCP reads by connection address and the product name
+in the client's `User-Agent`, triage and tasks reported by the reply dispatcher. A client that sends
+no name of its own appears as an unnamed agent. Addresses can represent proxies or multiple
 machines. A shared edit indicates different agents worked on one jot. The dashboard draws
 directed messages only from reports. Motion shows observable activity. Other apps need to
 report their own work and questions for Loom to show them.

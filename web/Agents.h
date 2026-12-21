@@ -31,6 +31,40 @@ function agentMessage(text){
 }
 // Agents end a message that asks nothing of the user with "Nothing needed." (jotdispatch's prompt).
 function agentFyi(message){return /nothing needed\.?\s*$/i.test(message||'');}
+// What an agent calls itself in a write or in its client's User-Agent, as one name per family.
+function agentAlias(agent){
+  return /^claude[-_ ]code/i.test(agent)?'claude':/^codex/i.test(agent)?'codex':/^mcp client$/i.test(agent)?'Unnamed agent':agent;
+}
+function agentName(agent){
+  const a=/^loom-/.test(agent)?agent.replace(/-/g,' '):agent;
+  return a.slice(0,1).toUpperCase()+a.slice(1);
+}
+function agentLetter(agent){return /^unnamed/i.test(agent)?'?':agent.slice(0,1).toUpperCase();}
+// A read is reported by tool name. Say what the agent is doing instead.
+const agentReads={loom_get:'Reading a jot',loom_search:'Searching Loom',loom_links:'Following links between jots',
+  loom_history:'Looking at how a jot changed',loom_tags:'Checking the tags in use',loom_tag_drift:'Checking for near-duplicate tags',
+  loom_stats:'Checking how Loom is running'};
+// The whole of what is being asked, never an excerpt: the latest agent entry, triage's question,
+// or else everything the jot says.
+function agentQuestion(j,kind){
+  const text=(j.text||'').trim();
+  if(kind==='notify')return agentMessage(text)||text;
+  return text.match(/^triage: needs input → .*$/gm)?.at(-1).replace(/^triage: needs input → /,'')||text;
+}
+// Text cut at its web addresses, so they can be drawn as links.
+function agentLinks(text){
+  const parts=[];
+  let from=0;
+  for(const m of (text||'').matchAll(/https?:\/\/[^\s<>"'\])]+/g)){
+    const url=m[0].replace(/[.,;:!?]+$/,'');
+    if(!URL.canParse(url))continue;
+    if(m.index>from)parts.push({text:text.slice(from,m.index)});
+    parts.push({url});
+    from=m.index+url.length;
+  }
+  if(from<(text||'').length)parts.push({text:text.slice(from)});
+  return parts;
+}
 function agentKey(e){return JSON.stringify([e.agent.toLowerCase(),e.device.toLowerCase()]);}
 // Resolve only labelled rows in the inventory. An abbreviated final octet needs a
 // matching LAN prefix, never guess a hostname from the last octet alone.
@@ -53,7 +87,9 @@ function agentHosts(inventory,origin,host,entries=[]){
   return hosts;
 }
 function agentEvent(raw,hosts=new Map()){
-  const e={...raw,t:raw.at/1000};
+  const e={...raw,agent:agentAlias(raw.agent),t:raw.at/1000};
+  if(e.to)e.to=agentAlias(e.to);
+  if(e.kind==='read')e.summary=agentReads[e.summary]||'Reading Loom';
   const device=e.device||e.origin?.replace(/^::ffff:/,'')||(/^loom-/.test(e.agent)?'Loom host':'Unknown device');
   e.device=hosts.get(device)||device;
   if(e.to_device)e.to_device=hosts.get(e.to_device)||e.to_device;
@@ -182,6 +218,7 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     const linked=[...questions.values()].find(q=>q.id===j.id);
     const said=k==='notify'?agentMessage(j.text):'';
     inbox.push({...e,...(linked||{}),kind:k,jot:j,revision:j.updated||j.id,fyi:agentFyi(said),
+      question:said||linked?.summary||agentQuestion(j,k),
       project:linked?.project||e.project||j.tags.find(t=>t.startsWith('project:'))?.slice(8),
       summary:said||linked?.summary||e.summary||j.summary||j.name||j.snippet||'Open jot'});
   }
@@ -226,6 +263,10 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
 // an open todo that links back to the jot is work passed on to some other agent.
 const agentStages={running:'Running',queued:'Queued',handoff:'Handed off',yours:'Your turn',read:'Your turn',
   passed:'Passed on',saved:'Not sent',stalled:'Stalled',failed:'Failed',done:'Done'};
+const agentStageHelp={running:'An agent is working on it now',queued:'Your reply is waiting for an agent to start',
+  handoff:'Moving to an agent on another computer',yours:'An agent is waiting for your answer',read:'You read it and have not replied',
+  passed:'Left as a todo for another agent',saved:'Your reply is in Loom, but no agent was started',
+  stalled:'The agent stopped reporting',failed:'The agent reported an error',done:'Nothing left to do'};
 function agentThreads(events,jots=[],todos=[],now=Date.now()){
   const byId=new Map(),info=new Map(jots.map(j=>[j.id,j]));
   for(const e of events){
@@ -357,7 +398,8 @@ const agentIcons={
   send:'<path d="M12 20V5m-6 6 6-6 6 6"/>',
   check:'<path d="M4 12.5l5 5L20 6.5"/>',
   open:'<path d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
-  close:'<path d="M6 6l12 12M18 6 6 18"/>'
+  close:'<path d="M6 6l12 12M18 6 6 18"/>',
+  help:'<path d="M8.5 8.8a3.6 3.6 0 117 1.1c-.6 1.9-3.5 2.2-3.5 4.6M12 18.6h.01"/>'
 };
 function agentIcon(name){
   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">'+agentIcons[name]+'</svg>';
@@ -374,6 +416,8 @@ const agentGlyphs={
   router:'<rect x="3" y="12" width="18" height="7" rx="1.6"/><path d="M7 12 5 4M17 12l2-8M7 15.5h.01M10.5 15.5h.01"/>',
   node:'<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><circle cx="12" cy="12" r="3"/>'
 };
+const agentKindNames={desktop:'Desktop computer',laptop:'Laptop',server:'Server',nas:'Network storage',phone:'Phone',
+  router:'Network equipment',node:'Device Loom has no name for'};
 function agentKind(name,role=''){
   const first=role.split(/\.\s/)[0],test=s=>
     /phone|mobile|android/.test(s)?'phone':/laptop|notebook|macbook|surface/.test(s)?'laptop':
@@ -400,8 +444,73 @@ function agentMark(agent){
   const a=agent.toLowerCase();
   return /claude/.test(a)?'spark':/codex|gpt|copilot/.test(a)?'code':/^loom|triage/.test(a)?'weave':/dispatch/.test(a)?'route':'';
 }
+const agentRoles={spark:'Claude, an AI agent',code:'Codex, GPT or Copilot, an AI coding agent',
+  weave:'One of Loom’s own helpers, which sort and file jots',route:'Starts an agent when you reply through Jot',
+  '':'Another agent, shown by its first letter'};
+function agentRole(agent){
+  return /^unnamed/i.test(agent)?'Something that reads Loom without saying who it is':agentRoles[agentMark(agent)];
+}
 const agentStageColors={running:'#58f2c8',queued:'#6adfff',handoff:'#b99bff',yours:'#ffc575',read:'#ffc575',
   passed:'#b99bff',saved:'#ff6b81',stalled:'#ff6b81',failed:'#ff6b81',done:'#7d8aa6'};
+
+function agentState(g,now){
+  if(g.waits.length)return ['wait','Waiting on you'];
+  if(g.run)return ['live','Working '+agentDuration(now-(g.run.started||g.run.t))];
+  if(g.live)return ['live','Active '+agentAge(now,g.t)];
+  return [g.warm?'warm':'dormant','Last seen '+agentAge(now,g.t)];
+}
+const agentTitle=e=>e.jot?.summary||e.jot?.name||e.taskLabel||e.summary||e.task||'';
+// Anything on the map in plain words: what it is, how it is doing, and whether it needs the user.
+function agentDescribe(h,now,inbox=[]){
+  const {kind,item}=h,idle='Nothing needed from you',count=(n,one,many)=>n+' '+(n===1?one:many);
+  if(kind==='you'){
+    const need=inbox.filter(e=>!e.fyi).length,fyi=inbox.length-need;
+    return {name:'You',what:'The centre of the map. What agents ask or tell you collects here.',
+      state:[need?count(need,'thing is','things are')+' waiting on you':'',fyi?count(fyi,'message','messages')+' to read, no answer needed':''].filter(Boolean).join(' · ')||'Nothing new',
+      act:need?'Needs you: open it to answer':idle,need:!!need};
+  }
+  if(kind==='station'){
+    const live=item.agents.filter(g=>g.live).map(g=>agentName(g.agent)),waits=item.agents.filter(g=>g.waits.length).map(g=>agentName(g.agent));
+    return {name:item.name,what:(agentKindNames[item.kind]||agentKindNames.desktop)+' · '+count(item.agents.length,'agent','agents'),
+      state:live.length?live.join(', ')+(live.length>1?' are':' is')+' active here':item.t?'Quiet. Last activity '+agentAge(now,item.t):'Quiet',
+      act:waits.length?'Needs you: '+waits.join(', ')+(waits.length>1?' are':' is')+' waiting for your answer':idle,need:!!waits.length};
+  }
+  if(kind==='agent'||kind==='call'){
+    const [,text]=agentState(item,now),doing=item.doing?.summary||agentVerbs[item.doing?.kind]||'';
+    const base={name:agentName(item.agent)+' on '+item.device,what:agentRole(item.agent),need:!!item.waits.length,
+      act:item.waits.length?'Needs you: open it to answer':idle};
+    if(item.waits.length)return {...base,...(kind==='call'?{what:'This line is a question from an agent to you'}:{}),
+      state:'Asked about: '+agentTitle(item.waits[0])+(item.waits.length>1?' and '+(item.waits.length-1)+' more':'')};
+    return {...base,state:text+(doing?' · '+doing:'')};
+  }
+  const where=item.holder&&!['You','todo'].includes(item.holder)?' on '+item.holder:'',yours=['yours','read'].includes(item.stage);
+  return {name:item.title,what:'A task'+(item.trail.length>1?' that went '+item.trail.slice(-5).map(p=>p.who).join(' → '):''),
+    state:agentStages[item.stage]+where+' · '+agentStageHelp[item.stage]+' · '+agentAge(now,item.t),
+    act:item.stuck?'Needs you: '+item.stuck:yours?'Needs you: open it to reply':idle,need:!!item.stuck||yours};
+}
+// The map key. Every mark, stage and line style drawn by agentSky has an entry here.
+const agentLegendStages=[[['running'],'Being worked on now'],[['queued'],'Your reply is waiting for an agent'],
+  [['handoff','passed'],'Passed to another agent'],[['yours','read'],'Waiting for your answer'],
+  [['saved','stalled','failed'],'Stuck: it needs you'],[['done'],'Finished']];
+function agentLegend(){
+  const svg=body=>'<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+body+'</svg>';
+  const line=(color,extra='')=>svg('<path d="M1 12h22" stroke="'+color+'" '+extra+'/>');
+  const ring=(color,extra='')=>svg('<circle cx="12" cy="12" r="5" fill="'+color+'" fill-opacity=".4"/><circle cx="12" cy="12" r="10" stroke="'+color+'" '+extra+'/>');
+  const marks=Object.entries(agentMarks).map(([k,[c,path]])=>[svg('<g stroke="'+c+'">'+path+'</g>'),agentRoles[k]]);
+  const letter=(ch,text)=>['<span class="key-letter-a">'+ch+'</span>',text];
+  return [
+    ['Small icons: agents',[...marks,letter('A',agentRoles['']),letter('?',agentRole('Unnamed agent'))]],
+    ['Big circles: computers',[[svg('<g stroke="#7eabff">'+agentGlyphs.desktop+'</g>'),'A computer or phone. Its color only tells it apart from the others'],
+      [ring('#58f2c8','stroke-dasharray="5 4"'),'Turning ring: active now'],[ring('#ffc575'),'Amber ring: waiting on you'],
+      [ring('#66739a','stroke-opacity=".4"'),'Dim: quiet for a while']]],
+    ['Dots: tasks',agentLegendStages.map(([stages,text])=>
+      [svg('<circle cx="12" cy="12" r="6" fill="'+agentStageColors[stages[0]]+'" stroke="#fff" stroke-width="1.5"/>'),text])],
+    ['Lines and the centre',[[line('#ffc575','stroke-dasharray="2 5"'),'Dotted amber: an agent asked you something'],
+      [line('#6adfff','stroke-opacity=".6"'),'Solid: where a task has been'],[line('#58f2c8','stroke-dasharray="3 7" stroke-width="3"'),'Moving dashes: a task on its way'],
+      ['<span class="key-letter-a key-you-a">2</span>','The number at the centre: things waiting on you'],
+      [svg('<circle cx="12" cy="12" r="3.5" fill="#a8dcff"/>'),'Pale dots under you: messages that need no answer']]]
+  ];
+}
 
 // Saving an answer in Loom never forges a phone dispatch request. The authenticated
 // Jot action queue remains the sole source of automatic runs.
@@ -417,9 +526,11 @@ async function saveAgentReply(e,text,request){
   const j=await request('/jots/'+e.id);
   if((j.updated||j.id)!==e.revision)throw Object.assign(Error('Question changed'),{status:409});
   const triage=e.kind==='ask';
-  const remove=triage?['tbd','status:needs-input','status:unprocessed']:['notify','notify:seen','replied','reply:loom'];
+  // A plain jot marked for the user keeps its tags: one reply may not settle it.
+  const plain=e.kind==='note';
+  const remove=plain?[]:triage?['tbd','status:needs-input','status:unprocessed']:['notify','notify:seen','replied','reply:loom'];
   const tags=(j.tags||[]).filter(t=>!remove.includes(t));
-  tags.push(...(triage?['status:unprocessed']:['notify:seen','replied','reply:loom']));
+  tags.push(...(plain?[]:triage?['status:unprocessed']:['notify:seen','replied','reply:loom']));
   const body={text:(j.text||'').trimEnd()+'\n\nyou: '+text,tags,editor:'user'};
   return request('/jots/'+e.id+'?expect_updated='+e.revision,{method:'PATCH',headers,body:JSON.stringify(body)});
 }
@@ -447,6 +558,80 @@ async function sendAgentReply(e,text,request,jot=agentJotKey(),post=fetch){
     headers:{'Content-Type':'text/plain'},body:JSON.stringify({id:Number(e.id),action:'reply',text,revision:e.revision})});
   if(!r.ok)throw Error(r.status===404?'Jot did not accept the key. Open Loom from Jot again.':'Jot answered '+r.status);
   return 'sent';
+}
+
+// The address Jot is opened with, or its link to Loom, holds the same key.
+function agentJotLink(text){
+  try{
+    const u=new URL(text.trim()),p=new URLSearchParams(u.hash.slice(1)),k=p.get('jot')?p.get('k'):u.searchParams.get('k');
+    const from=p.get('jot')?new URL(p.get('jot')):u;
+    return k&&/^https?:$/.test(from.protocol)?{url:from.origin,k}:null;
+  }catch{return null;}
+}
+// What sending will do, said before it is sent.
+function agentReplyPlan(e,jot){
+  if(e.kind==='notify'&&e.jot)return jot?{text:'Sending starts an agent on this, usually within a minute.'}:
+    {text:'This browser isn’t connected to Jot, so your reply will be saved but no agent will start.',connect:true};
+  if(e.kind==='ask')return {text:'Your answer is saved on the jot. Loom’s triage reads it on its next run.'};
+  if(e.kind==='note')return {text:'Your reply is added to this jot. No agent starts; the next one to open the jot will see it.'};
+  return {text:'Your answer is saved in Loom, where '+agentName(e.agent)+' looks for it.'};
+}
+function agentSentNote(e,how){
+  return how==='sent'?'Sent. An agent should start within a minute.':how==='sample'?'Sample only. Nothing was sent.':
+    e.kind==='notify'?'Saved in Loom. No agent was started.':e.kind==='ask'?'Saved. Triage reads it on its next run.':'Saved in Loom.';
+}
+// A jot that is waiting for the user, as something the reply box can answer.
+function agentReplyTarget(j){
+  const tags=j.tags||[],kind=tags.includes('notify')?'notify':tags.some(t=>t==='tbd'||t==='status:needs-input')?'ask':
+    tags.includes('for:human')&&!tags.includes('status:done')?'note':'';
+  return kind&&{kind,id:j.id,jot:j,revision:j.updated||j.id,agent:agentAlias(j.editor||'user'),question:agentQuestion(j,kind)};
+}
+// The reply box, the same on the map and in both jot views. Classes come from the page it sits on.
+function agentReplyForm(e,{request,field='',button='go-a',preview=false,ready=()=>true,onSent,onFail}){
+  const box=el('div','answer-a'),form=el('form','reply-a'),input=el('textarea',field),send=el('button',button,'Send');
+  const plan=el('div','plan-a');
+  input.rows=2;input.maxLength=1000;input.required=true;input.placeholder=e.fyi?'Reply (optional)':'Your answer';
+  input.setAttribute('aria-label','Reply');
+  input.oninput=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight+2,220)+'px';};
+  input.onkeydown=ev=>{if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey)){ev.preventDefault();form.requestSubmit();}};
+  send.type='submit';form.append(input,send);box.append(form,plan);
+  const explain=()=>{
+    const p=preview?{text:'Sample only. Nothing is sent.'}:agentReplyPlan(e,agentJotKey());
+    plan.replaceChildren(el('span','',p.text));plan.classList.toggle('warn-a',!!p.connect);
+    if(!p.connect)return;
+    const b=el('button','link-a','Connect');b.type='button';b.onclick=connect;plan.append(' ',b);
+  };
+  function connect(){
+    const row=el('div','connect-a'),link=el('input',field),save=el('button',button,'Connect'),cancel=el('button','link-a','Cancel');
+    link.placeholder='Jot’s address, with its key';link.autocomplete='off';link.setAttribute('aria-label','Jot’s address');
+    save.type=cancel.type='button';cancel.onclick=explain;
+    save.onclick=()=>{
+      const jot=agentJotLink(link.value);
+      if(!jot){onFail(Error('That address has no Jot key in it. Copy it from the browser where Jot works.'));return;}
+      try{localStorage.setItem('loom-jot',JSON.stringify(jot));}catch{onFail(Error('This browser will not store the key.'));return;}
+      explain();
+    };
+    link.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();save.onclick();}};
+    row.append(link,save,cancel);
+    plan.classList.remove('warn-a');
+    plan.replaceChildren(el('span','','Paste the full address you open Jot with. Or open Jot in this browser and use its Loom link. You only do this once.'),row);
+    link.focus();
+  }
+  explain();
+  form.onsubmit=async ev=>{
+    ev.preventDefault();
+    const text=input.value.trim();
+    if(!text||send.disabled||!ready())return;
+    send.disabled=true;input.readOnly=true;
+    try{
+      const how=preview?'sample':await sendAgentReply(e,text,request);
+      onSent(agentSentNote(e,how),how);
+    }catch(err){
+      onFail(err.status===409?Error('This changed while you were writing. Copy your answer, then open it again.'):err);
+      send.disabled=false;input.readOnly=false;
+    }
+  };
+  return box;
 }
 
 // "Got it": notify becomes notify:seen, the same as dismissing on the phone. Nothing else changes.
@@ -510,7 +695,7 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),esc=s=>s}){
     for(const h of th.trail){const p=point(h.who);if(p&&pts.at(-1)!==p)pts.push(p);}
     const holder=th.holder&&th.holder!=='todo'&&point(th.holder)||pts.at(-1);
     if(!holder)return;
-    const color=agentStageColors[th.stage]||'#9aa9c4';
+    const color=agentStageColors[th.stage]||'#9aa9c4',k=hit('thread',th);
     if(pts.length>1){
       let d='M'+f1(pts[0].x)+' '+f1(pts[0].y);
       for(let k=1;k<pts.length;k++){
@@ -520,13 +705,13 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),esc=s=>s}){
       }
       const moving=['running','queued','handoff'].includes(th.stage);
       threadsSvg+=`<path class="thread-a${th.open?'':' faded-a'}" d="${d}" stroke="${color}"/>`+
-        (moving?`<path class="flow-a" d="${d}" stroke="${color}"/>`:'');
+        (moving?`<path class="flow-a" d="${d}" stroke="${color}"/>`:'')+`<path class="reach-a" data-k="${k}" d="${d}"/>`;
     }
     // The bead: where the task is now, on the crown of whoever holds it.
     const n=holders.get(holder)||0;holders.set(holder,n+1);
     const a=-Math.PI/2+(n%2?1:-1)*Math.ceil(n/2)*(holder.you?.55:.62),dist=holder.you?R+19:phone?37:41;
     const bx=holder.x+Math.cos(a)*dist,by=holder.y+Math.sin(a)*dist,right=bx>=holder.x;
-    const k=hit('thread',th),cls='bead-a'+(th.stuck?' stuck-a':'')+(th.open?'':' faded-a');
+    const cls='bead-a'+(th.stuck?' stuck-a':'')+(th.open?'':' faded-a');
     const label=th.open&&!phone&&!n?`<text class="bead-label-a" x="${f1(bx+(right?11:-11))}" y="${f1(by+4)}" style="text-anchor:${right?'start':'end'}">${esc(trim(th.title,24))}</text>`:'';
     beads+=`<g class="${cls}" data-k="${k}" tabindex="0" role="button" aria-label="${esc(agentStages[th.stage]+': '+th.title)}">
       <circle class="halo-a" cx="${f1(bx)}" cy="${f1(by)}" r="10" fill="${color}"/>
@@ -536,7 +721,8 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),esc=s=>s}){
   const asking=model.inbox.filter(e=>!e.fyi);
   for(const s of list)for(const g of s.shown)if(g.waits.length){
     const mx=(g.x+cx)/2,my=(g.y+cy)/2;
-    calls+=`<path class="call-a" d="M${f1(g.x)} ${f1(g.y)} Q${f1(mx+(cy-my)*.2)} ${f1(my+(mx-cx)*.2)} ${cx} ${cy}"/>`;
+    const d=`M${f1(g.x)} ${f1(g.y)} Q${f1(mx+(cy-my)*.2)} ${f1(my+(mx-cx)*.2)} ${cx} ${cy}`;
+    calls+=`<path class="call-a" d="${d}"/><path class="reach-a" data-k="${hit('call',g)}" d="${d}"/>`;
   }
   list.forEach((s,i)=>{
     defs+=`<radialGradient id="aura${i}-a"><stop offset="0" stop-color="${s.color}" stop-opacity=".5"/>`+
@@ -548,15 +734,15 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),esc=s=>s}){
       const gk=hit('agent',g),[c,path]=agentMarks[g.mark]||['#b9c6ff',''];
       const st=(g.waits.length?' wait-a':'')+(g.live?' live-a':g.warm?' warm-a':' dormant-a');
       agents+=`<g class="agent-a${st}" data-k="${gk}" tabindex="0" role="button" transform="translate(${f1(g.x)} ${f1(g.y)})"
-        style="--g:${c}" aria-label="${esc(g.agent+' on '+g.device)}">
+        style="--g:${c}" aria-label="${esc(agentName(g.agent)+' on '+g.device)}">
         <circle class="spin-a" r="14"/><circle class="disc-a" r="10.5"/>
-        ${path?`<g class="sign-a" transform="translate(-6.5 -6.5) scale(.54)">${path}</g>`:`<text class="letter-a" y="4">${esc(g.agent.slice(0,1).toUpperCase())}</text>`}</g>`;
+        ${path?`<g class="sign-a" transform="translate(-6.5 -6.5) scale(.54)">${path}</g>`:`<text class="letter-a" y="4">${esc(agentLetter(g.agent))}</text>`}</g>`;
     }
     // What the busy agents are on: one short line each, under the computer's name.
     const base=s.shown.length?row+30:phone?42:48;
     const lines=s.shown.filter(g=>g.live||g.waits.length).slice(0,2).map((g,j)=>{
-      const d=g.waits.length?g.waits[0]:g.doing;
-      const text=trim([d.project,d.summary||agentVerbs[d.kind]].filter(Boolean).join(' · '),phone?24:32);
+      const d=g.doing;
+      const text=trim(g.waits.length?'Asks: '+agentTitle(g.waits[0]):[d.project,d.summary||agentVerbs[d.kind]].filter(Boolean).join(' · '),phone?24:32);
       return `<text class="doing-a" y="${base+16+j*15}" fill="${agentMarks[g.mark]?.[0]||'#b9c6ff'}">${esc(text)}</text>`;
     }).join('');
     stationsSvg+=`<g class="station-a${state}" style="--c:${s.color}">
@@ -602,8 +788,12 @@ function viewAgents(target,inboxOnly=false){
     <div class="bar-a row-a">
       <span class="mode-a" role="status">Connecting</span><span class="grow-a"></span>
       <button class="icon-a preview-a"></button><button class="icon-a audio-a"></button>
-      <button class="icon-a pause-a"></button><button class="icon-a past-a" title="History" aria-label="History">${icon('time')}</button>
+      <button class="icon-a pause-a"></button><button class="icon-a past-a" title="History" aria-label="History" data-help="A timeline and a list of everything the agents did.">${icon('time')}</button>
+      <button class="icon-a key-a" title="Map key" aria-label="Map key" data-help="Shows or hides what the icons, colors, lines and dots mean.">${icon('help')}</button>
     </div>
+    <div class="info-a"><b class="cut-a"></b><span class="act-a"></span><span class="what-a"></span><span class="state-a"></span></div>
+    <div class="legend-a" hidden>${agentLegend().map(([title,rows])=>`<div><h3>${title}</h3>${rows.map(([mark,text])=>
+      `<div class="key-row-a">${mark}<span>${text}</span></div>`).join('')}</div>`).join('')}</div>
     <div class="error-a" role="alert" hidden></div>
     <div class="stage-a">
       <svg class="sky-a" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Computers, agents and tasks"></svg>
@@ -625,7 +815,9 @@ function viewAgents(target,inboxOnly=false){
     </div>`;
   let disposed=false,paused=false,loading=false,live=false,now=base,offset=0,selected='',model,chosen=null;
   let epoch=0,after=0,serial=0,raw=[],pending=[],runs=[],triage=0,historyEnabled=true,ctx,tries=0;
-  let hosts=new Map(),kinds=new Map(),answers=[],threadJots=[],todos=[],hits=[],skySig='',sheet=null;
+  let hosts=new Map(),kinds=new Map(),answers=[],threadJots=[],todos=[],hits=[],skySig='',sheet=null,over=null;
+  let keyOpen=!inboxOnly;
+  try{keyOpen=(localStorage.getItem('loom-map-key')??(inboxOnly?'0':'1'))==='1';}catch{}
   const order=new Map(),resolved=new Set();
   const abort=new AbortController(),audio=find('.audio-a'),pause=find('.pause-a'),past=find('.past-a');
   const preview=find('.preview-a'),mode=find('.mode-a'),error=find('.error-a'),sky=find('.sky-a'),pane=find('.sheet-a');
@@ -642,15 +834,16 @@ function viewAgents(target,inboxOnly=false){
   }
   function note(text){
     const n=find('.note-a');n.textContent=text;n.classList.add('show-a');
-    clearTimeout(note.timer);note.timer=setTimeout(()=>n.classList.remove('show-a'),3200);
+    clearTimeout(note.timer);note.timer=setTimeout(()=>n.classList.remove('show-a'),6000);
   }
   function controls(){
     mode.textContent=pref.preview?(paused?'Sample paused':'Sample'):paused?'Paused':error.hidden?(live?'Live':'Connecting'):'Offline';
     mode.classList.toggle('warn-a',paused||pref.preview||!error.hidden);
-    const set=(b,name,label,on)=>{b.innerHTML=icon(name);b.title=label;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',!!on);};
-    set(preview,'eye',pref.preview?'Leave sample':'Sample data',pref.preview);
-    set(audio,pref.sound?'sound':'mute',pref.sound?'Sound on':'Sound off',pref.sound);
-    set(pause,paused?'play':'pause',paused?'Resume':'Pause',paused);
+    const set=(b,name,label,on,help)=>{b.innerHTML=icon(name);b.title=label;b.dataset.help=help;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',!!on);};
+    set(preview,'eye',pref.preview?'Leave sample':'Sample data',pref.preview,'Made-up activity that shows how the map works. Nothing is sent.');
+    set(audio,pref.sound?'sound':'mute',pref.sound?'Sound on':'Sound off',pref.sound,'Plays a sound when an agent writes or asks something.');
+    set(pause,paused?'play':'pause',paused?'Resume':'Pause',paused,'Stops the map from updating until you resume.');
+    find('.key-a').setAttribute('aria-pressed',keyOpen);find('.legend-a').hidden=!keyOpen;
     past.setAttribute('aria-pressed',!!pref.history);
     find('.history-a').hidden=!pref.history;
   }
@@ -663,6 +856,28 @@ function viewAgents(target,inboxOnly=false){
   };
   pause.onclick=()=>{paused=!paused;controls();if(!paused)poll();};
   past.onclick=()=>{pref.history=!pref.history;controls();paint();};
+  find('.key-a').onclick=()=>{
+    keyOpen=!keyOpen;controls();
+    try{localStorage.setItem('loom-map-key',keyOpen?'1':'0');}catch{}
+  };
+  // THE PANEL: whatever is under the pointer, else what is open, else how to use the map.
+  function info(){
+    if(!model)return;
+    const h=over||sheet,d=h?.help?{name:h.help[0],what:h.help[1],state:'',act:''}:h?agentDescribe(h,now,model.inbox):
+      {...agentDescribe({kind:'you'},now,model.inbox),name:'Project Space',
+        what:matchMedia('(hover:none)').matches?'Tap anything on the map to see what it is.':'Point at anything to see what it is. Click it to open it.'};
+    find('.info-a').classList.toggle('need-a',!!d.need);
+    for(const [cls,text] of [['b',d.name],['.act-a',d.act],['.what-a',d.what],['.state-a',d.state]]){
+      const n=find('.info-a '+cls);if(n.textContent!==text)n.textContent=text;n.title=text;
+    }
+  }
+  function look(ev){
+    const g=ev.target.closest('.sky-a [data-k]'),b=ev.target.closest('[data-help]');
+    const next=g?hits[+g.dataset.k]:b?{help:[b.title,b.dataset.help]}:null;
+    if(next!==over){over=next;info();}
+  }
+  root.addEventListener('pointerover',look);root.addEventListener('focusin',look);
+  root.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse'&&over){over=null;info();}});
   function filter(key){
     selected=key;chosen=null;
     find('.stream-a .scroll-a').scrollTop=0;
@@ -675,9 +890,9 @@ function viewAgents(target,inboxOnly=false){
     find('.ranges-a').append(b);
   }
   function label(e){
-    if(e.kind==='handoff')return 'Handoff → '+e.to+' · '+e.to_device;
-    if(e.kind==='message')return 'Message → '+e.to;
-    if(e.shared)return agentVerbs[e.kind]+' · shared with '+e.shared.agent;
+    if(e.kind==='handoff')return 'Handoff → '+agentName(e.to)+' · '+e.to_device;
+    if(e.kind==='message')return 'Message → '+agentName(e.to);
+    if(e.shared)return agentVerbs[e.kind]+' · shared with '+agentName(e.shared.agent);
     return agentVerbs[e.kind];
   }
   const duration=e=>e.duration==null?'':(e.duration<1?'<1ms':agentDuration(e.duration))+(e.kind==='triage'||e.kind==='error'?' API':'');
@@ -692,7 +907,8 @@ function viewAgents(target,inboxOnly=false){
   }
 
   // THE SHEET: details on demand, for whatever was tapped. Polls refresh it unless a draft is open.
-  function closeSheet(){sheet=null;pane.hidden=true;pane.replaceChildren();}
+  function closeSheet(){sheet=null;over=null;pane.hidden=true;pane.classList.remove('wide-a');pane.replaceChildren();info();}
+  const textButton=(label,run,cls='')=>{const b=el('button','quiet-a '+cls,label);b.type='button';b.onclick=run;return b;};
   function head(markHtml,title,sub,color){
     const top=el('div','row-a head-a');
     const mark=el('span','badge-a');mark.innerHTML=markHtml;mark.style.setProperty('--g',color);
@@ -704,11 +920,54 @@ function viewAgents(target,inboxOnly=false){
     return top;
   }
   const markSvg=(path,letter)=>path?'<svg viewBox="0 0 24 24">'+path+'</svg>':'<span>'+esc(letter)+'</span>';
-  function agentState(g){
-    if(g.waits.length)return ['wait','Waiting on you'];
-    if(g.run)return ['live','Working '+agentDuration(now-(g.run.started||g.run.t))];
-    if(g.live)return ['live','Active '+agentAge(now,g.t)];
-    return [g.warm?'warm':'dormant',(g.warm?'Seen ':'Idle since ')+agentAge(now,g.t)];
+  function prose(text,cls){
+    const box=el('div',cls);
+    for(const p of agentLinks(text)){
+      if(!p.url){box.append(p.text);continue;}
+      const a=el('a','',p.url);a.href=p.url;a.target='_blank';a.rel='noopener noreferrer';box.append(a);
+    }
+    return box;
+  }
+  // What led to a question: the earlier conversation and the jots it links to, read in place.
+  // A page one of them points at (a mockup, a report) loads in a frame, and only when asked for.
+  function background(e){
+    const text=(e.jot?.text||'').trim(),earlier=text&&text!==(e.question||'').trim()?text:'',links=(e.jot?.links||[]).slice(0,5);
+    if(!earlier&&!links.length)return null;
+    const box=el('div','back-a');box.hidden=true;
+    let loaded=false;
+    const part=(title,body,id)=>{
+      const p=el('section');p.append(el('b','',title),prose(body||'No details.','back-text-a'));
+      const row=el('div','row-a acts-a'),frames=[];
+      const pages=[...new Set(agentLinks(body).filter(l=>l.url&&new URL(l.url).origin!==location.origin).map(l=>l.url))].slice(0,3);
+      for(const url of pages){
+        const frame=el('iframe');frame.hidden=true;frame.title=url;
+        frame.setAttribute('sandbox','allow-scripts allow-same-origin');frame.referrerPolicy='no-referrer';
+        const name=pages.length>1?new URL(url).pathname.split('/').filter(Boolean).at(-1)||new URL(url).hostname:'linked page';
+        const b=textButton('Show '+name,()=>{
+          frame.hidden=!frame.hidden;if(!frame.src)frame.src=url;
+          b.textContent=(frame.hidden?'Show ':'Hide ')+name;
+        });
+        row.append(b);frames.push(frame);
+      }
+      if(id)row.append(textButton('Open jot',()=>openJotById(id)));
+      if(row.childNodes.length)p.append(row);
+      p.append(...frames);box.append(p);
+    };
+    const b=textButton('Show background',async()=>{
+      const open=box.hidden;
+      box.hidden=!open;b.setAttribute('aria-expanded',open);b.textContent=open?'Hide background':'Show background';
+      pane.classList.toggle('wide-a',!!pane.querySelector('[aria-expanded=true]'));
+      if(!open||loaded)return;
+      loaded=true;
+      if(earlier)part('The whole conversation',earlier);
+      const wait=el('div','sub-a','Loading…');box.append(wait);
+      const jots=await Promise.all(links.map(id=>api('/jots/'+id).catch(()=>null)));
+      wait.remove();
+      for(const j of jots)if(j)part(j.summary||j.name||'Linked jot',j.text,j.id);
+      if(jots.includes(null))box.append(el('div','sub-a','A linked jot could not be opened.'));
+    });
+    b.setAttribute('aria-expanded','false');
+    return {button:b,box};
   }
   function message(e){
     const box=el('article','msg-a'+(e.fyi?' fyi-a':'')+(e.kind==='stuck'?' stuck-a':''));
@@ -716,52 +975,35 @@ function viewAgents(target,inboxOnly=false){
     if(e.kind==='stuck'){
       box.append(taskBody(e.thread,false));
       const row=el('div','row-a acts-a');row.append(el('span','grow-a'));
-      if(!pref.preview){const o=iconButton('open','Open jot');o.onclick=()=>openJotById(e.id);row.append(o);}
+      if(!pref.preview)row.append(textButton('Open jot',()=>openJotById(e.id)));
       box.append(row);
       return box;
     }
-    const top=el('div','row-a meta-a');
-    const title=e.jot?.summary||e.jot?.name||e.taskLabel||e.task||'';
-    top.append(el('span','grow-a cut-a',[e.agent,e.device,e.project||title].filter(Boolean).join(' · ')),age(e.t));
-    box.append(top,el('div','said-a',e.summary));
-    const form=el('form','row-a reply-a'),input=el('textarea');
-    input.rows=1;input.maxLength=1000;input.required=true;input.placeholder=e.fyi?'Reply anyway':'Reply';
-    input.setAttribute('aria-label','Reply to '+e.agent);
-    input.oninput=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,160)+'px';};
-    input.onkeydown=ev=>{if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))form.requestSubmit();};
-    const send=iconButton('send','Send','go-a');send.type='submit';
-    form.append(input,send);
+    const title=agentTitle(e),asked=(e.question||e.summary||'').trim(),same=!asked||asked===title.trim();
+    const top=el('div','row-a meta-a');top.append(el('b','grow-a',title),age(e.t));
+    const where=e.agent==='You'?'you':agentName(e.agent)+(e.device&&e.device!=='Unknown device'?' on '+e.device:'');
+    box.append(top,el('div','from-a',same||e.agent==='You'?'From '+where:where+(e.fyi?' says:':' asks:')));
+    if(!same)box.append(prose(asked,'said-a'));
+    const finish=text=>{
+      resolved.add(key);box.remove();pane.classList.toggle('wide-a',!!pane.querySelector('[aria-expanded=true]'));
+      note(text);tries=4;poll();
+    };
+    box.append(agentReplyForm(e,{request:api,preview:pref.preview,onSent:finish,onFail:err=>note(err.message)}));
+    const acts=el('div','row-a acts-a'),back=pref.preview?null:background(e);
+    if(back)acts.append(back.button);
+    if(e.id&&!pref.preview)acts.append(textButton('Open jot',()=>openJotById(e.id)));
     if(e.kind==='notify'&&e.id){
-      const ok=iconButton('check','Got it',e.fyi?'go-a':'');ok.type='button';
-      ok.onclick=async()=>{
+      const ok=textButton('Got it, no reply',async()=>{
         ok.disabled=true;
         try{
           if(!pref.preview)await dismissAgentMessage(e,api);
-          resolved.add(key);box.remove();note('Dismissed');tries=4;poll();
+          finish('Marked as read');
         }catch(err){note(err.status===409?'This message changed. Look again.':err.message);ok.disabled=false;}
-      };
-      form.append(ok);
+      });
+      acts.append(ok);
     }
-    if(e.id&&!pref.preview){const o=iconButton('open','Open jot');o.type='button';o.onclick=()=>openJotById(e.id);form.append(o);}
-    box.append(form);
-    // Only a phone message, sent through Jot, can start an agent; say so where that is not the case.
-    const jot=agentJotKey();
-    if(!pref.preview&&e.kind==='notify'&&!jot)box.append(el('div','hint-a','Saved in Loom only · open Loom from Jot once to send replies to agents'));
-    form.onsubmit=async ev=>{
-      ev.preventDefault();
-      const text=input.value.trim();
-      if(!text||send.disabled)return;
-      send.disabled=true;input.readOnly=true;
-      try{
-        const how=pref.preview?'sample':await sendAgentReply(e,text,api);
-        resolved.add(key);box.remove();
-        note(how==='sent'?'Sent through Jot · an agent picks it up within a minute':how==='saved'?'Saved in Loom':'Sample only');
-        tries=4;poll();
-      }catch(err){
-        note(err.status===409?'This question changed. Look again before answering.':err.message);
-        send.disabled=false;input.readOnly=false;
-      }
-    };
+    if(acts.childNodes.length)box.append(acts);
+    if(back)box.append(back.box);
     return box;
   }
   function inboxFor(test){
@@ -769,29 +1011,30 @@ function viewAgents(target,inboxOnly=false){
   }
   function renderSheet(){
     if(!sheet)return;
+    pane.classList.remove('wide-a');
     const {kind,item}=sheet,body=document.createDocumentFragment();
     if(kind==='you'){
       const list=inboxFor(()=>true),need=list.filter(e=>!e.fyi).length;
       body.append(head('<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>',
-        need?need+' waiting on you':'Nothing waiting on you',list.length>need?(list.length-need)+' FYI':'','#ffc575'));
+        need?need+' waiting on you':'Nothing waiting on you',list.length>need?(list.length-need)+' to read, no answer needed':'','#ffc575'));
       for(const e of list)body.append(message(e));
     }else if(kind==='station'){
       const s=item;
       body.append(head('<svg viewBox="0 0 24 24">'+(agentGlyphs[s.kind]||agentGlyphs.desktop)+'</svg>',s.name,
         s.agents.length+' agent'+(s.agents.length===1?'':'s'),s.color));
       for(const g of s.agents){
-        const [st,text]=agentState(g),row=el('button','who-a '+st+'-a');
+        const [st,text]=agentState(g,now),row=el('button','who-a '+st+'-a');
         const [c,path]=agentMarks[g.mark]||['#b9c6ff',''];
         row.style.setProperty('--g',c);
-        row.innerHTML=`<span class="badge-a">${markSvg(path,g.agent.slice(0,1).toUpperCase())}</span>`;
-        const t=el('span','grow-a');t.append(el('b','cut-a',g.agent),el('span','sub-a cut-a',text+(g.live||g.waits.length?' · '+(g.doing.summary||''):'')));
+        row.innerHTML=`<span class="badge-a">${markSvg(path,agentLetter(g.agent))}</span>`;
+        const t=el('span','grow-a');t.append(el('b','cut-a',agentName(g.agent)),el('span','sub-a cut-a',text+(g.waits.length?' · '+agentTitle(g.waits[0]):g.live?' · '+(g.doing.summary||''):'')));
         row.append(t);
         row.onclick=()=>{sheet={kind:'agent',item:g};renderSheet();};
         body.append(row);
       }
     }else if(kind==='agent'){
-      const g=item,[c,path]=agentMarks[g.mark]||['#b9c6ff',''],[st,text]=agentState(g);
-      body.append(head(markSvg(path,g.agent.slice(0,1).toUpperCase()),g.agent,g.device,c));
+      const g=item,[c,path]=agentMarks[g.mark]||['#b9c6ff',''],[st,text]=agentState(g,now);
+      body.append(head(markSvg(path,agentLetter(g.agent)),agentName(g.agent)+' on '+g.device,agentRole(g.agent),c));
       const state=el('div','state-line-a '+st+'-a');state.append(el('i','dot-a'),el('span','',text));
       body.append(state);
       const d=g.doing;
@@ -819,26 +1062,29 @@ function viewAgents(target,inboxOnly=false){
       body.append(taskBody(th,true,false));
       const msg=inboxFor(e=>e.id===th.id&&e.kind!=='stuck');
       for(const e of msg)body.append(message(e));
-      if(!pref.preview){const row=el('div','row-a acts-a'),o=iconButton('open','Open jot');o.onclick=()=>openJotById(th.id);
-        row.append(el('span','grow-a'),o);body.append(row);}
+      if(!pref.preview&&!msg.length){const row=el('div','row-a acts-a');row.append(textButton('Open jot',()=>openJotById(th.id)));body.append(row);}
     }
     pane.replaceChildren(body);pane.hidden=false;
+    info();
   }
   function refreshSheet(){
     if(!sheet||pane.contains(document.activeElement)&&document.activeElement.tagName==='TEXTAREA')return;
-    if([...pane.querySelectorAll('textarea')].some(t=>t.value.trim()))return;
-    // Follow the same computer, agent or task into the new model.
-    const id=h=>h.kind==='you'?'':h.kind==='thread'?h.item.id:h.item.key;
-    const same=hits.find(h=>h.kind===sheet.kind&&id(h)===id(sheet));
-    if(same)sheet=same;
+    if([...pane.querySelectorAll('textarea')].some(t=>t.value.trim())||pane.querySelector('[aria-expanded=true],.connect-a'))return;
+    sheet=follow(sheet);
     renderSheet();
+  }
+  // The same computer, agent or task in the latest model.
+  function follow(h){
+    const id=h=>h.kind==='you'?'':h.kind==='thread'?h.item.id:h.item.key;
+    return hits.find(x=>x.kind===h.kind&&id(x)===id(h))||h;
   }
   function pick(target){
     const g=target.closest('[data-k]');
     if(!g){closeSheet();return;}
-    const h=hits[+g.dataset.k];
+    let h=hits[+g.dataset.k];
     if(!h)return;
-    sheet=h;renderSheet();
+    if(h.kind==='call')h={kind:'agent',item:h.item};
+    sheet=h;over=null;renderSheet();
     if(pref.history&&h.kind==='agent')filter(h.item.key);
   }
   sky.onclick=ev=>pick(ev.target);
@@ -858,9 +1104,9 @@ function viewAgents(target,inboxOnly=false){
     }
     if(withReason&&th.stuck)body.append(el('div','reason-a',th.stuck));
     else if(!withReason&&th.stuck)body.append(el('div','said-a',th.stuck));
-    if(th.asked)body.append(el('div','line-a cut-a','You: '+th.asked));
-    if(th.said)body.append(el('div','line-a cut-a',(th.from||'Agent')+': '+th.said));
-    if(th.child)body.append(el('div','line-a cut-a','Todo: '+(th.child.summary||th.child.name||th.child.id)));
+    if(th.asked)body.append(el('div','line-a','You: '+th.asked));
+    if(th.said)body.append(el('div','line-a',(th.from||'Agent')+': '+th.said));
+    if(th.child)body.append(el('div','line-a','Todo: '+(th.child.summary||th.child.name||th.child.id)));
     const hops=th.trail.map(h=>h.who),shown=hops.slice(-6);
     if(hops.length>1){
       const trail=el('div','trail-a');
@@ -890,13 +1136,13 @@ function viewAgents(target,inboxOnly=false){
     if(!chosen)return;
     const {e,gap}=chosen;
     d.style.setProperty('--c',model.nodes.get(e.key)?.color||'#88afff');
-    const text=el('div','grow-a',e.agent+' · '+label(e)+' — '+(e.summary||'Jot '+e.id));
+    const text=el('div','grow-a',agentName(e.agent)+' · '+label(e)+' — '+(e.summary||'Jot '+e.id));
     const parts=[new Date(e.t).toLocaleString(),e.device];
     if(e.origin&&e.origin!==e.device)parts.push('via '+e.origin);
     if(e.duration!=null)parts.push('Duration '+duration(e));
     if(e.response!=null)parts.push('Response time '+agentDuration(e.response));
     if(gap!=null)parts.push(agentDuration(gap)+' after previous event');
-    if(e.shared)parts.push(agentDuration(e.interval)+' after '+e.shared.agent+' on '+e.shared.device);
+    if(e.shared)parts.push(agentDuration(e.interval)+' after '+agentName(e.shared.agent)+' on '+e.shared.device);
     if(e.task)parts.push('Task '+e.task);
     if(e.project)parts.push('Project '+e.project);
     text.append(el('div','mono-a',parts.join('  ·  ')));
@@ -916,8 +1162,8 @@ function viewAgents(target,inboxOnly=false){
       const b=el('button','event-a');
       const gap=rows[i+1]?e.t-rows[i+1].t:null;
       b.style.setProperty('--c',model.nodes.get(e.key)?.color);
-      b.title=[e.agent,e.device,new Date(e.t).toLocaleString(),e.summary].join(' · ');
-      b.innerHTML=`<span class="row-a"><i class="dot-a"></i><strong class="cut-a">${esc(e.agent)}</strong>
+      b.title=[agentName(e.agent),e.device,new Date(e.t).toLocaleString(),e.summary].join(' · ');
+      b.innerHTML=`<span class="row-a"><i class="dot-a"></i><strong class="cut-a">${esc(agentName(e.agent))}</strong>
         <span class="cut-a grow-a">${esc(label(e))}</span><span class="mono-a age-a" data-time="${e.t}">${agentAge(now,e.t)}</span></span>
         <span class="summary-a cut-a">${esc([e.project,e.summary||'Jot '+e.id].filter(Boolean).join(' / '))}</span>`;
       const meta=el('span','mono-a row-a');
@@ -943,9 +1189,9 @@ function viewAgents(target,inboxOnly=false){
     for(const n of list){
       const lane=el('div','lane-a'),plot=el('div','plot-a'),b=el('button');
       lane.style.setProperty('--c',n.color);
-      b.title=n.agent+' · '+n.device;
+      b.title=agentName(n.agent)+' · '+n.device;
       b.setAttribute('aria-pressed',selected===n.key);
-      b.innerHTML=`<i class="dot-a" style="color:var(--c)"></i><span class="cut-a">${esc(n.agent)}<span class="device-a cut-a">${esc(n.device)}</span></span>`;
+      b.innerHTML=`<i class="dot-a" style="color:var(--c)"></i><span class="cut-a">${esc(agentName(n.agent))}<span class="device-a cut-a">${esc(n.device)}</span></span>`;
       b.onclick=()=>filter(n.key===selected?'':n.key);
       for(const band of bands){
         if(band.key!==n.key||band.to<since)continue;
@@ -977,6 +1223,8 @@ function viewAgents(target,inboxOnly=false){
     model=agentModel(all,now,pref.minutes,pending,hosts,answers,threadJots,todos);
     drawSky();
     refreshSheet();
+    if(over&&!over.help)over=follow(over);
+    info();
     if(!pref.history)return;
     stream(model.rows.filter(e=>!selected||selected===e.key||selected===e.targetKey||selected===e.shared?.key));
     timeline();
@@ -1014,7 +1262,7 @@ function viewAgents(target,inboxOnly=false){
           const [tr,replied,held,working,filed,...sets]=await Promise.all([get('/triage/runs?limit=100'),get('/jots?brief=1&tag=agent:answer&limit=1024'),
             get('/jots?brief=1&limit=200&tag=replied'),get('/jots?brief=1&limit=200&tag=agent%3Aworking'),
             get('/jots?brief=1&limit=200&tag=for%3Aagent&not_tag=status%3Adone'),...['notify','tbd','status:needs-input']
-            .map(tag=>get('/jots?'+(tag==='notify'?'':'brief=1&')+'limit=200&tag='+encodeURIComponent(tag)))]);
+            .map(tag=>get('/jots?limit=200&tag='+encodeURIComponent(tag)))]);
           if(disposed||paused)return;
           answers=replied.jots;
           pending=Array.from(new Map(sets.flatMap(s=>s.jots).map(j=>[j.id,j])).values());

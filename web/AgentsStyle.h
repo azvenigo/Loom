@@ -41,6 +41,23 @@ R"AGENTS(
 .ag .icon-a[aria-pressed=true]{background:#5b6cff33;color:white;border-color:transparent}
 .ag .go-a,.ag .go-a:hover{background:linear-gradient(135deg,#7d5cff,#2fb8ff);color:white}
 
+/* What the pointer is on. Its height never changes, so the map below it never moves. */
+.ag .info-a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px 18px;align-content:center;height:68px;
+  margin-bottom:12px;padding:0 18px;border-radius:14px;border:1px solid #33459077;background:linear-gradient(110deg,#20196b,#0b3a63)}
+.ag .info-a b{font-size:14.5px;font-weight:600;color:#fff}
+.ag .info-a span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;color:#c6d3ee}
+.ag .info-a .state-a{text-align:right;color:#dfe8fb}
+.ag .info-a .act-a{text-align:right;color:#a9e9d6}
+.ag .info-a.need-a .act-a{color:var(--gold);font-weight:600}
+.ag .legend-a{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:14px 26px;margin-bottom:12px;padding:14px 18px;
+  border-radius:14px;border:1px solid #33459077;background:linear-gradient(135deg,#151a4d,#0a2a45)}
+.ag .legend-a h3{margin:0 0 6px;font-size:12.5px;font-weight:600;color:#fff}
+.ag .key-row-a{display:flex;align-items:center;gap:9px;padding:2.5px 0;font-size:12.5px;line-height:1.35;color:#cfdaf1}
+.ag .key-row-a svg{flex:none;width:19px;height:19px}
+.ag .key-letter-a{flex:none;width:19px;height:19px;border-radius:50%;display:grid;place-items:center;border:1.5px solid #b9c6ff;
+  color:#b9c6ff;font-size:10.5px;font-weight:700}
+.ag .key-you-a{border:0;color:#fff;background:linear-gradient(135deg,#8b5cff,#19b3ff)}
+
 /* The stage. */
 .ag .stage-a{position:relative;border-radius:22px;overflow:hidden;border:1px solid #33459055;
   background:radial-gradient(ellipse 55% 50% at 50% 52%,#4a2fb240,transparent 70%),
@@ -92,6 +109,8 @@ R"AGENTS(
 .ag .flow-a{fill:none;stroke-width:2.6;stroke-dasharray:3 14;stroke-linecap:round;animation:a-flow 1.4s linear infinite}
 .ag .call-a{fill:none;stroke:var(--gold);stroke-width:1.7;stroke-dasharray:2 7;stroke-linecap:round;opacity:.8;
   animation:a-flow 1.2s linear infinite}
+/* A line is too thin to point at, so each has a wide unseen twin. */
+.ag .reach-a{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer}
 .ag .sky-a .faded-a{opacity:.32}
 .ag .halo-a{opacity:.28;transform-box:fill-box;transform-origin:center}
 .ag .core-a{stroke:#ffffffcc;stroke-width:1.2}
@@ -127,12 +146,32 @@ R"AGENTS(
 .ag .meta-a{gap:8px;font-size:11.5px;color:var(--muted)}
 .ag .meta-a b{color:#eef3ff;font-size:13.5px;font-weight:550}
 .ag .said-a{margin:6px 0 10px;font-size:14px;color:#f3f6ff;white-space:pre-line}
-.ag .reply-a{gap:6px;align-items:flex-end}
-.ag .reply-a textarea{flex:1;min-width:0;min-height:36px;resize:none;background:#060a22;color:#fff;
+.ag .reply-a textarea{min-height:36px;background:#060a22;color:#fff;
   border:1px solid #3a4a80;border-radius:11px;padding:8px 11px;font:14px/1.4 Geist,var(--sans)}
 .ag .reply-a textarea:focus{border-color:#8aa2ff;outline:none}
-.ag .hint-a{margin-top:8px;font-size:11.5px;color:var(--muted)}
-.ag .acts-a{margin-top:8px}
+.ag .from-a{margin-top:3px;font-size:12.5px;color:#a8dcff}
+.ag .msg-a a,.ag .back-a a{color:#9fdcff}
+.ag .plan-a{color:var(--muted)}
+.ag .plan-a.warn-a{color:var(--gold)}
+.ag .connect-a input{background:#060a22;color:#fff;border:1px solid #3a4a80;border-radius:9px;font:13px var(--fixed)}
+.ag .quiet-a{padding:5px 10px;background:#ffffff0d;border-color:#ffffff1f;color:#d5def2;font-size:12px}
+.ag .link-a,.ag .link-a:hover{padding:0;background:none;border:0;color:#9fdcff;text-decoration:underline;font-size:inherit}
+.ag .back-a{margin-top:12px;border-top:1px solid #ffffff1c}
+.ag .back-a section{margin-top:12px}
+.ag .back-a section>b{font-size:13px;color:#eef3ff}
+.ag .back-text-a{margin-top:4px;font-size:13px;color:#cfd8ec;white-space:pre-line;overflow-wrap:anywhere}
+.ag .back-a iframe{display:block;width:100%;height:min(62vh,560px);margin-top:10px;border:1px solid #4a5ca0;border-radius:10px;background:#fff}
+.ag .sheet-a.wide-a{width:min(860px,calc(100% - 28px))}
+/* The reply box is also used in the jot views, outside .ag, where the page styles its fields. */
+.reply-a{display:flex;gap:8px;align-items:flex-end}
+.reply-a textarea{flex:1;min-width:0;resize:none}
+.reply-a textarea.f{min-height:0}
+.reply-a .btn,.connect-a .btn{flex:none}
+.plan-a{margin-top:8px;font-size:12.5px;line-height:1.45}
+.connect-a{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.connect-a input{flex:1 1 180px;min-width:0;padding:8px 10px}
+.link-a{padding:0;background:none;border:0;color:var(--accent);text-decoration:underline;font:inherit;cursor:pointer}
+.ag .acts-a{margin-top:10px;gap:7px;flex-wrap:wrap}
 .ag .who-a{width:100%;gap:11px;margin-top:2px;padding:8px;background:none;border:0;border-radius:11px}
 .ag .who-a:hover{background:#ffffff0f}
 .ag .who-a .badge-a{width:28px;height:28px}
@@ -149,7 +188,8 @@ R"AGENTS(
 .ag .verb-a{flex:none;width:64px;font:10.5px var(--fixed);color:var(--muted)}
 .ag .age-a{flex:none;font:10.5px var(--fixed);color:var(--muted)}
 .ag .step-a{flex:none;font-size:11px;font-weight:600}
-.ag .line-a{margin-top:5px;font-size:12.5px;color:#c9d2e3}
+.ag .line-a{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;
+  margin-top:5px;font-size:12.5px;color:#c9d2e3}
 .ag .reason-a{margin-top:6px;font-size:13px;color:#ffb3bf}
 .ag .trail-a{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:10px;font-size:11.5px}
 .ag .trail-a span{padding:2px 9px;border-radius:999px;background:#ffffff10;color:#dbe4f7}
@@ -209,6 +249,11 @@ R"AGENTS(
 }
 @container(max-width:570px){
   .ag .stage-a{border-radius:18px}
+  .ag .info-a{grid-template-columns:minmax(0,1fr);height:112px;padding:0 14px}
+  .ag .info-a .state-a,.ag .info-a .act-a{text-align:left}
+  .ag .info-a .act-a{order:1}
+  .ag .info-a .what-a{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+  .ag .sheet-a.wide-a{width:auto;max-height:92%}
   .ag .sheet-a{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:74%;animation-name:a-up}
   .ag .stream-a{height:325px}
   .ag .lane-a{grid-template-columns:83px minmax(0,1fr)}

@@ -965,7 +965,7 @@ main{flex:1;min-height:0;overflow:hidden}
 .snbtns{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 16px}
 .odlabel{font:700 11px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#fff;
   background:var(--overdue);border-radius:4px;padding:2px 8px}
-.rpq{font:14px/1.5 var(--sans);color:var(--ink);margin-bottom:9px}
+.rpq{font:14px/1.5 var(--sans);color:var(--ink);margin-bottom:9px;white-space:pre-line;overflow-wrap:anywhere}
 
 /* ---------- controls ---------- */
 .search{position:relative;margin-bottom:12px}
@@ -2083,7 +2083,8 @@ R"HTML(
 
     <h3>Tabs</h3>
     <p><b>Agents</b> - Project Space shows agents on each device, project tasks, questions and handoffs.
-       Select a node to filter the event stream. Preview uses sample activity and sends nothing.</p>
+       Point at anything to see what it is; click it to open it. The <b>?</b> button shows the map key.
+       Click the centre to answer what is waiting on you. Sample data sends nothing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
        and drift warnings, all at a glance.<br>
        <b>Search</b> - find anything by text or tag; toggle card/list view; open a result to
@@ -5166,6 +5167,17 @@ function renderDetail(){
       }catch(e){toast(e.status===409?'Conflict - someone else changed this jot. Close and reopen.':e.message,'err');}
     };
     rpFoot.append(rpBtn);
+  }
+
+  /* ---- reply: a message to the user, or a jot marked for them. Same box as on the Agents tab. */
+  const answerTo=!isNew&&agentReplyTarget(sel);
+  if(answerTo&&answerTo.kind!=='ask'){
+    const anSect=sect(answerTo.kind==='notify'?'reply to this message':'waiting on you');
+    if(answerTo.kind==='notify'&&answerTo.question)anSect.append(el('div','rpq',answerTo.question));
+    anSect.append(agentReplyForm(answerTo,{request:api,button:'btn tiny primary',
+      ready:()=>{if(!detailDirty())return true;toast('Save your other edits first','err');return false;},
+      onFail:e=>toast(e.message,'err'),
+      onSent:async text=>{toast(text);sel=null;await refreshStats();render();}}));
   }
 
   /* ---- details, metadata: revealed together ----

@@ -5,8 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../web/Agents.h'), 'utf8');
-const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
-    source.lastIndexOf(')AGENTS"')) + '\n({agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky})',{URL});
+const names = 'agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,'+
+    'agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,agentName,agentLetter';
+const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,
+    agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,
+    agentName,agentLetter} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
+    source.lastIndexOf(')AGENTS"')) + '\n({'+names+'})',{URL,URLSearchParams});
 
 const now = 4_000_000;
 function event(secondsAgo, kind, extra={}) {
@@ -248,7 +252,7 @@ test('the sky shows each computer, its agents, a bead per task and what waits on
     const sky = agentSky(m,now,{width:900});
     assert.match(sky.svg,/aria-label="build"/);
     assert.match(sky.svg,/aria-label="gpu"/);
-    assert.match(sky.svg,/class="agent-a[^"]*live-a"[^>]*aria-label="claude on build"/);
+    assert.match(sky.svg,/class="agent-a[^"]*live-a"[^>]*aria-label="Claude on build"/);
     assert.match(sky.svg,/class="station-a dormant-a"/);
     assert.match(sky.svg,/class="bead-a"[^>]*aria-label="Running: App icon"/);
     assert.ok(sky.hits.some(h=>h.kind==='thread'&&h.item.id===9));
@@ -276,4 +280,90 @@ test('a linked todo that someone has worked on is passed on, not stuck', () => {
     th = agentModel(ev,now,60,[],new Map(),[],[],[{...todo,updated:filed+3600e6}]).threads.find(t=>t.id===13);
     assert.equal(th.stage,'passed');
     assert.equal(th.stuck,'');
+});
+
+// Values from the vm have another realm's prototypes, so compare them as plain data.
+const plain = v => JSON.parse(JSON.stringify(v));
+
+test('a waiting card carries the whole question, not an excerpt', () => {
+    const long = 'Four questions. '+'Which size, and why? '.repeat(40)+'Last one: ship it?';
+    const model = agentModel([event(60,'notify',{id:7,seq:1,agent:'claude',summary:'Four questions. Which…'})],now,60,[
+        {id:7,tags:['notify'],summary:'Title',text:long},
+        {id:8,tags:['tbd'],summary:'Dentist',text:'call them\n\ntriage: needs input → Which day?'},
+        {id:9,tags:['tbd'],summary:'No question line',text:'all of this'}
+    ]);
+    const q = id => model.inbox.find(e=>e.id===id).question;
+    assert.equal(q(7),long);
+    assert.equal(q(8),'Which day?');
+    assert.equal(q(9),'all of this');
+});
+
+test('a read is named by its client and says what it is doing', () => {
+    const model = agentModel([
+        event(5,'read',{agent:'claude-code',summary:'loom_get'}),
+        event(9,'write',{agent:'claude',id:3,seq:1}),
+        event(12,'read',{agent:'MCP client',device:'other',summary:'loom_unknown'})
+    ],now,60,[]);
+    assert.equal(model.rows[0].key,model.rows[1].key);
+    assert.equal(model.rows[0].summary,'Reading a jot');
+    assert.equal(model.rows[2].agent,'Unnamed agent');
+    assert.equal(model.rows[2].summary,'Reading Loom');
+    assert.equal(agentName('loom-triage'),'Loom triage');
+    assert.equal(agentLetter('Unnamed agent'),'?');
+});
+
+test('every mark and stage on the map has an entry in the key', () => {
+    const drawn = agentLegend().flatMap(([,rows])=>rows);
+    assert.ok(drawn.every(([mark,text])=>mark&&text));
+    for(const [,path] of Object.values(agentMarks))assert.ok(drawn.some(([mark])=>mark.includes(path)));
+    assert.deepEqual(plain(agentLegendStages.flatMap(([stages])=>stages)).sort(),Object.keys(agentStageColors).sort());
+    for(const [stages] of agentLegendStages)for(const s of stages)assert.equal(agentStageColors[s],agentStageColors[stages[0]]);
+});
+
+test('anything on the map can be described, and says whether it needs you', () => {
+    const ev = [
+        event(20,'start',{id:9,agent:'claude',device:'build',task:'r2',summary:'Rendering'}),
+        event(5,'question',{agent:'codex',device:'build',task:'icon',summary:'Which size?',reply_name:'r'})
+    ];
+    const model = agentModel(ev,now,60,[]);
+    const {hits,svg} = agentSky(model,now,{width:900});
+    const told = hits.map(h=>agentDescribe(h,now,model.inbox));
+    assert.ok(told.every(d=>d.name&&d.what&&d.state&&d.act));
+    assert.ok(told.every(d=>!/undefined|NaN/.test(JSON.stringify(d))));
+    const by = name => told.find(d=>d.name===name);
+    assert.equal(by('Claude on build').act,'Nothing needed from you');
+    assert.match(by('Codex on build').state,/Which size\?/);
+    assert.match(by('Codex on build').act,/^Needs you/);
+    assert.match(by('You').state,/1 thing is waiting on you/);
+    assert.ok(hits.some(h=>h.kind==='call'));
+    assert.match(svg,/class="reach-a" data-k=/);
+});
+
+test('links in a message are found without the punctuation around them', () => {
+    assert.deepEqual(plain(agentLinks('See https://a.example/x.html. Then (http://b.example/?q=1), ok')),[
+        {text:'See '},{url:'https://a.example/x.html'},{text:'. Then ('},{url:'http://b.example/?q=1'},{text:'), ok'}]);
+    assert.deepEqual(plain(agentLinks('javascript:alert(1)')),[{text:'javascript:alert(1)'}]);
+    assert.deepEqual(plain(agentLinks('')),[]);
+});
+
+test('the reply box says what sending does, and takes the key from a Jot address', () => {
+    assert.match(agentReplyPlan({kind:'notify',jot:{}},{url:'x',k:'y'}).text,/starts an agent/);
+    const off = agentReplyPlan({kind:'notify',jot:{}},null);
+    assert.ok(off.connect&&/no agent will start/.test(off.text));
+    assert.match(agentReplyPlan({kind:'question',agent:'claude'},null).text,/Claude looks for it/);
+    assert.deepEqual(plain(agentJotLink(' http://jot.example:81/?k=abc ')),{url:'http://jot.example:81',k:'abc'});
+    assert.deepEqual(plain(agentJotLink('http://loom.example/m#waiting&jot=http%3A%2F%2Fjot.example&k=abc')),
+        {url:'http://jot.example',k:'abc'});
+    for(const bad of ['','abc','http://jot.example/','javascript:x?k=1'])assert.equal(agentJotLink(bad),null);
+});
+
+test('a jot marked for the user can be answered in place, and keeps its tags', async () => {
+    assert.equal(agentReplyTarget({id:1,tags:['idea']}),'');
+    assert.equal(agentReplyTarget({id:1,tags:['for:human','status:done']}),'');
+    assert.equal(agentReplyTarget({id:1,tags:['for:human','notify'],text:'q'}).kind,'notify');
+    assert.equal(agentReplyTarget({id:1,tags:['status:needs-input']}).kind,'ask');
+    const jot = {id:1,updated:5,tags:['for:human','design'],text:'Pick one.'}, sent = [];
+    await saveAgentReply(agentReplyTarget(jot),'the first',async(url,init)=>{sent.push([url,init]);return jot;});
+    assert.equal(sent[1][0],'/jots/1?expect_updated=5');
+    assert.deepEqual(JSON.parse(sent[1][1].body),{text:'Pick one.\n\nyou: the first',tags:['for:human','design'],editor:'user'});
 });

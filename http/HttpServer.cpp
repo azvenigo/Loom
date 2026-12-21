@@ -586,7 +586,8 @@ struct HttpServer::Impl
         {
             if (!Authorized(req)) return Fail(401, "missing or invalid bearer token");
 
-            const std::string sResponse = mMcp.Handle(req.body, req.remote_ip_address);
+            const std::string sResponse = mMcp.Handle(req.body, req.remote_ip_address,
+                                                    req.get_header_value("User-Agent"));
             if (sResponse.empty())
                 return crow::response(202);
 
