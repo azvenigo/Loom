@@ -411,6 +411,12 @@ $('#cSave').onclick=()=>{store.set('token',$('#cToken').value.trim());store.set(
   close($('#cfg'));toast('Saved');load();};
 /* Coming back to the app after a while should show what agents wrote in the meantime. */
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!document.querySelector('.sheet.show'))load();});
+/* /m#waiting (Jot's link) opens on that tab. */
+const startTab=document.querySelector('.tabs button[data-v="'+location.hash.slice(1).replace(/[^a-z]/g,'')+'"]');
+if(startTab){
+  document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===startTab));
+  S.view=startTab.dataset.v;
+}
 load();
 </script>
 </body>

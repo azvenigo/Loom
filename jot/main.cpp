@@ -341,9 +341,9 @@ namespace
         return res;
     }
 
-    crow::response ServeCapturePage(const std::string& sToken)
+    crow::response ServeCapturePage(const std::string& sToken, const std::string& sLoomUrl)
     {
-        crow::response res(200, JotCapturePage(sToken));
+        crow::response res(200, JotCapturePage(sToken, sLoomUrl));
         res.set_header("Content-Type", "text/html; charset=utf-8");
         res.set_header("Cache-Control", "no-store");
         res.set_header("Referrer-Policy", "no-referrer");
@@ -529,6 +529,9 @@ int main(int argc, char* argv[])
     // Shared with notify/jotnotify.py. Also not under jot_log, for the same reason as the clip.
     std::string sNotifyDir = "/mnt/fast/web/jot_notify";
     std::string sToken;
+    // Loom's own address, for the page's link to Loom's phone page: a private address the phone
+    // reaches over a VPN.
+    std::string sLoomUrl;
     RateLimiter::Config limits;
 
     for (int i = 1; i < argc; ++i)
@@ -544,6 +547,21 @@ int main(int argc, char* argv[])
         else if (const char* p = Value("--clip-path=")) sClipPath = p;
         else if (const char* p = Value("--notify-dir=")) sNotifyDir = p;
         else if (const char* p = Value("--token=")) sToken = p;
+        else if (const char* p = Value("--loom-url="))
+        {
+            // Spliced into the page's script, so only a plain https origin gets through.
+            sLoomUrl = p;
+            while (!sLoomUrl.empty() && sLoomUrl.back() == '/')
+                sLoomUrl.pop_back();
+            const bool bPlain = sLoomUrl.find_first_not_of(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:/") == std::string::npos;
+            const bool bScheme = sLoomUrl.rfind("http://", 0) == 0 || sLoomUrl.rfind("https://", 0) == 0;
+            if (!bScheme || !bPlain)
+            {
+                std::fprintf(stderr, "jot: --loom-url must be a plain http:// or https:// address\n");
+                return 1;
+            }
+        }
         else if (const char* p = Value("--block-seconds=")) limits.nBlockS = std::atoi(p);
         else if (const char* p = Value("--token-file="))
         {
@@ -569,6 +587,8 @@ int main(int argc, char* argv[])
                         "                     empty = off; also off whenever no token is set)\n"
                         "  --token=SECRET    require Authorization: Bearer SECRET (default: none, open)\n"
                         "  --token-file=PATH  same, read from PATH - keeps the secret out of ps and out of git\n"
+                        "  --loom-url=URL     address of Loom on the private network; the phone page links\n"
+                        "                     to its Waiting view (opens while the phone is on the VPN)\n"
                         "  --block-seconds=N  how long an address is blocked after 10 rejected requests in\n"
                         "                     10 minutes (default: 900)\n"
                         "\n"
@@ -625,7 +645,7 @@ int main(int argc, char* argv[])
     // lives here and how to call it. Matching the path and method by hand means there is exactly
     // one code path off this handler that is not a 404.
     CROW_CATCHALL_ROUTE(app)
-    ([sPath, sClipPath, sNotifyDir, sToken, &mtxClip, &mtxNotify, &limiter](const crow::request& req)
+    ([sPath, sClipPath, sNotifyDir, sToken, sLoomUrl, &mtxClip, &mtxNotify, &limiter](const crow::request& req)
     {
         // A blocked address learns nothing, not even that it is blocked.
         const std::string sClient = ClientKey(req);
@@ -672,7 +692,7 @@ int main(int argc, char* argv[])
             return TooMany(bUploadLimited ? "too many clip uploads" : "too many requests");
 
         if (bPageRoute)
-            return ServeCapturePage(sToken);
+            return ServeCapturePage(sToken, sLoomUrl);
 
         if (bAssetRoute)
             return ServeGraphite();

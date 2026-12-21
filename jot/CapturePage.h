@@ -108,6 +108,10 @@ header{flex:none;display:flex;align-items:center;gap:10px;height:40px;padding:0 
 .brand{font-size:14px;letter-spacing:.38em;color:var(--dim)}
 .model{font:500 10px var(--mono);letter-spacing:.12em;color:var(--accent-hi);text-shadow:none}
 #state{margin-left:auto;font:500 11px var(--mono);letter-spacing:.06em;color:var(--faint);text-transform:uppercase}
+#loom{font:600 12px var(--mono);letter-spacing:.06em;color:var(--accent-hi);text-decoration:none;
+  display:inline-flex;align-items:center;min-height:30px;padding:0 12px;
+  border:1px solid var(--accent-hi);border-radius:999px}
+#loom[hidden]{display:none}
 #state.bad{color:var(--danger)}
 #state.warn{color:var(--accent-hi)}
 
@@ -299,6 +303,7 @@ a.chip{text-decoration:none;color:var(--accent-hi)}
 <body>
 <div class="compose">
 <header><span class="caps brand">Jot</span><span class="model">LOOM</span><span id="locInfo"></span><span id="state"></span>
+  <a id="loom" hidden target="_blank" rel="noopener noreferrer">Waiting &#8599;</a>
   <span id="len"></span><button class="btn mini" id="retry">Retry</button>
   <button class="gear" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button></header>
 <textarea id="t" placeholder="What do you want to remember?" autofocus></textarea>
@@ -830,6 +835,10 @@ $('#spotName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefau
 $('#spotSave').onclick=saveSpot;
 
 window.addEventListener('online',()=>flush(false));
+/* LINK TO LOOM's phone page, always shown when jot has --loom-url. Loom is on the private network,
+   so the link opens only while the phone is on the VPN. The page never reads anything from Loom. */
+const LOOM=@@LOOM_URL@@;
+if(LOOM){$('#loom').href=LOOM+'/m#waiting';$('#loom').hidden=false;}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){flush(false);loadUpcoming();
   if($('#loc').checked)locate();}});
 if($('#loc').checked)locate();
@@ -844,9 +853,9 @@ render();flush(false);loadUpcoming();
 // The page with its icon spliced in as a data: URI and the texture's URL filled in, built once on
 // first request. The URL carries the token like the page's own does - the texture route is gated the
 // same way - and the page is only ever served to a caller who presented that token.
-inline const std::string& JotCapturePage(const std::string& sToken)
+inline const std::string& JotCapturePage(const std::string& sToken, const std::string& sLoomUrl)
 {
-    static const std::string sPage = [&sToken]
+    static const std::string sPage = [&sToken, &sLoomUrl]
     {
         std::string s = JotCapturePageHtml();
         const auto Splice = [&s](const std::string& sKey, const std::string& sValue)
@@ -856,6 +865,8 @@ inline const std::string& JotCapturePage(const std::string& sToken)
         };
         Splice("@@ICON_PNG@@", JotIconPngBase64());
         Splice("@@GRAPHITE_URL@@", "\"/jot/a/graphite.jpg?k=" + sToken + "\"");
+        // jot's argument check lets only a plain http(s) origin through, so quoting it is enough.
+        Splice("@@LOOM_URL@@", "\"" + sLoomUrl + "\"");
         return s;
     }();
     return sPage;
