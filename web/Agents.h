@@ -48,7 +48,7 @@ const agentReads={loom_get:'Reading a jot',loom_search:'Searching Loom',loom_lin
 // or else everything the jot says.
 function agentQuestion(j,kind){
   const text=(j.text||'').trim();
-  if(kind==='notify')return agentMessage(text)||text;
+  if(kind==='notify'||kind==='again')return agentMessage(text)||text;
   return text.match(/^triage: needs input → .*$/gm)?.at(-1).replace(/^triage: needs input → /,'')||text;
 }
 // Text cut at its web addresses, so they can be drawn as links.
@@ -267,6 +267,7 @@ const agentStageHelp={running:'An agent is working on it now',queued:'Your reply
   handoff:'Moving to an agent on another computer',yours:'An agent is waiting for your answer',read:'You read it and have not replied',
   passed:'Left as a todo for another agent',saved:'Your reply is in Loom, but no agent was started',
   stalled:'The agent stopped reporting',failed:'The agent reported an error',done:'Nothing left to do'};
+const agentReplyExpires=6*3600000;   // the dispatcher ignores a reply older than this
 function agentThreads(events,jots=[],todos=[],now=Date.now()){
   const byId=new Map(),info=new Map(jots.map(j=>[j.id,j]));
   for(const e of events){
@@ -324,13 +325,13 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
     const age=now-t;
     // A todo someone has since edited is being worked on: passed on, not stuck.
     const worked=!!child&&(child.updated||child.id)-child.id>60e6;
-    const stuck=stage==='saved'?'Your reply is saved in Loom only. Agents start from Jot replies, so send it from Jot.':
-      stage==='queued'&&age>6*3600000?'Never picked up. The dispatcher skips replies older than 6 hours; reply again from Jot.':
+    const stuck=stage==='saved'?'Your reply is saved, but it was not sent to an agent.':
+      stage==='queued'&&age>agentReplyExpires?'Never picked up. The dispatcher skips replies older than 6 hours; send it again.':
       stage==='queued'&&age>600000?'Waiting '+agentDuration(age)+' for the dispatcher. It may be at its hourly cap or not running.':
       stage==='stalled'?'The run on '+holder+' stopped reporting.':
       stage==='failed'?'The run on '+holder+' failed.':
-      stage==='passed'&&age>1800000&&!worked?'Left as a todo ('+(child.summary||child.name)+'). Nothing picks those up; reply in Jot to hand it on.':'';
-    threads.push({id,stage,holder,asked,said,from,t,trail,fyi,stuck,child:child||null,
+      stage==='passed'&&age>1800000&&!worked?'Left as a todo ('+(child.summary||child.name)+'). Nothing picks those up; reply to hand it on.':'';
+    threads.push({id,jot:j||null,stage,holder,asked,said,from,t,trail,fyi,stuck,child:child||null,
       title:j?.summary||j?.name||title||asked||'Jot '+id,open:stage!=='done'});
   }
   const order=['saved','stalled','failed','queued','passed','running','handoff','yours','read','done'];
@@ -537,8 +538,8 @@ async function saveAgentReply(e,text,request){
 }
 
 // Jot's link to Loom carries Jot's address and key in the fragment, which never reaches a server.
-// Kept in this browser, they let a reply to a phone message go through Jot, exactly as if typed
-// there, so the dispatcher can start an agent on it. Without them a reply is saved in Loom only.
+// Kept in this browser, they let a reply go through Jot, exactly as if typed there, so the
+// dispatcher can start an agent on it. Without them a reply can only be saved in Loom.
 function agentJotKey(){
   try{
     if(typeof location!=='undefined'&&/[#&]k=/.test(location.hash)){
@@ -553,13 +554,24 @@ function agentJotKey(){
 }
 agentJotKey();
 async function sendAgentReply(e,text,request,jot=agentJotKey(),post=fetch){
-  if(!jot||e.kind!=='notify'||!e.jot)return saveAgentReply(e,text,request).then(()=>'saved');
+  if(!agentStarts(e))return saveAgentReply(e,text,request).then(()=>'saved');
+  const refused=text=>Object.assign(Error(text),{connect:true});
+  if(!jot)throw refused('Not sent yet. Connect this browser to Jot first.');
+  // "reply" answers a message still waiting. "send" goes on with a conversation that is past that:
+  // a reply that was only saved, or a message already read. It needs no text if a reply is there.
+  const body=e.kind==='notify'?{id:Number(e.id),action:'reply',text,revision:e.revision}:
+    {id:Number(e.id),action:'send',...(text?{text}:{})};
+  let r;
   // A simple POST, so no preflight: jot reads the key from ?k= on this route.
-  const r=await post(jot.url+'/jot/remind?k='+encodeURIComponent(jot.k),{method:'POST',cache:'no-store',
-    headers:{'Content-Type':'text/plain'},body:JSON.stringify({id:Number(e.id),action:'reply',text,revision:e.revision})});
-  if(!r.ok)throw Error(r.status===404?'Jot did not accept the key. Open Loom from Jot again.':'Jot answered '+r.status);
+  try{r=await post(jot.url+'/jot/remind?k='+encodeURIComponent(jot.k),{method:'POST',cache:'no-store',
+    headers:{'Content-Type':'text/plain'},body:JSON.stringify(body)});}
+  catch{throw refused('Not sent. Could not reach Jot at '+jot.url+'.');}
+  if(r.status===404)throw refused('Not sent. Jot did not accept this browser’s key. Connect it again.');
+  if(!r.ok)throw Error('Not sent. Jot answered '+r.status+'.');
   return 'sent';
 }
+// Whether a reply to this is meant to start an agent.
+function agentStarts(e){return !!e.jot&&['notify','unsent','again'].includes(e.kind);}
 
 // The address Jot is opened with, or its link to Loom, holds the same key.
 function agentJotLink(text){
@@ -571,27 +583,34 @@ function agentJotLink(text){
 }
 // What sending will do, said before it is sent.
 function agentReplyPlan(e,jot){
-  if(e.kind==='notify'&&e.jot)return jot?{text:'Sending starts an agent on this, usually within a minute.'}:
-    {text:'This browser isn’t connected to Jot, so your reply will be saved but no agent will start.',connect:true};
+  if(agentStarts(e))return !jot?{text:'To start an agent from this browser, connect it to Jot once.',connect:true}:
+    {text:e.kind==='unsent'?'Your saved reply goes to an agent, usually within a minute.':'Sending starts an agent on this, usually within a minute.'};
   if(e.kind==='ask')return {text:'Your answer is saved on the jot. Loom’s triage reads it on its next run.'};
   if(e.kind==='note')return {text:'Your reply is added to this jot. No agent starts; the next one to open the jot will see it.'};
   return {text:'Your answer is saved in Loom, where '+agentName(e.agent)+' looks for it.'};
 }
 function agentSentNote(e,how){
   return how==='sent'?'Sent. An agent should start within a minute.':how==='sample'?'Sample only. Nothing was sent.':
-    e.kind==='notify'?'Saved in Loom. No agent was started.':e.kind==='ask'?'Saved. Triage reads it on its next run.':'Saved in Loom.';
+    agentStarts(e)?'Saved in Loom. No agent was started.':e.kind==='ask'?'Saved. Triage reads it on its next run.':'Saved in Loom.';
 }
-// A jot that is waiting for the user, as something the reply box can answer.
-function agentReplyTarget(j){
-  const tags=j.tags||[],kind=tags.includes('notify')?'notify':tags.some(t=>t==='tbd'||t==='status:needs-input')?'ask':
-    tags.includes('for:human')&&!tags.includes('status:done')?'note':'';
+// A jot that is waiting for the user, or a conversation with an agent, as something the reply box
+// can answer. "unsent" is a reply no agent will pick up by itself; "again" goes on after a message
+// that was read. A reply on its way, or one an agent is on, is neither.
+function agentReplyTarget(j,now=Date.now()){
+  const tags=j.tags||[],has=t=>tags.includes(t),busy=has('agent:working')||has('replied');
+  const kind=has('notify')?'notify':
+    has('replied')&&!has('agent:working')&&(has('reply:loom')||now-(j.updated||j.id)/1000>agentReplyExpires)?'unsent':
+    has('tbd')||has('status:needs-input')?'ask':has('notify:seen')&&!busy?'again':
+    has('for:human')&&!has('status:done')?'note':'';
   return kind&&{kind,id:j.id,jot:j,revision:j.updated||j.id,agent:agentAlias(j.editor||'user'),question:agentQuestion(j,kind)};
 }
 // The reply box, the same on the map and in both jot views. Classes come from the page it sits on.
 function agentReplyForm(e,{request,field='',button='go-a',preview=false,ready=()=>true,onSent,onFail}){
-  const box=el('div','answer-a'),form=el('form','reply-a'),input=el('textarea',field),send=el('button',button,'Send');
+  const unsent=e.kind==='unsent';
+  const box=el('div','answer-a'),form=el('form','reply-a'),input=el('textarea',field),send=el('button',button,unsent?'Send to an agent':'Send');
   const plan=el('div','plan-a');
-  input.rows=2;input.maxLength=1000;input.required=true;input.placeholder=e.fyi?'Reply (optional)':'Your answer';
+  input.rows=unsent?1:2;input.maxLength=1000;input.required=!unsent;
+  input.placeholder=unsent?'Add to your reply (optional)':e.fyi||e.kind==='again'?'Reply (optional)':'Your answer';
   input.setAttribute('aria-label','Reply');
   input.oninput=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight+2,220)+'px';};
   input.onkeydown=ev=>{if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey)){ev.preventDefault();form.requestSubmit();}};
@@ -600,10 +619,11 @@ function agentReplyForm(e,{request,field='',button='go-a',preview=false,ready=()
     const p=preview?{text:'Sample only. Nothing is sent.'}:agentReplyPlan(e,agentJotKey());
     plan.replaceChildren(el('span','',p.text));plan.classList.toggle('warn-a',!!p.connect);
     if(!p.connect)return;
-    const b=el('button','link-a','Connect');b.type='button';b.onclick=connect;plan.append(' ',b);
+    const b=el('button','link-a','Connect');b.type='button';b.onclick=()=>connect(false);plan.append(' ',b);
   };
-  function connect(){
-    const row=el('div','connect-a'),link=el('input',field),save=el('button',button,'Connect'),cancel=el('button','link-a','Cancel');
+  // With send, the reply typed above goes as soon as the key is in.
+  function connect(sending){
+    const row=el('div','connect-a'),link=el('input',field),save=el('button',button,sending?'Connect and send':'Connect'),cancel=el('button','link-a','Cancel');
     link.placeholder='Jot’s address, with its key';link.autocomplete='off';link.setAttribute('aria-label','Jot’s address');
     save.type=cancel.type='button';cancel.onclick=explain;
     save.onclick=()=>{
@@ -611,27 +631,35 @@ function agentReplyForm(e,{request,field='',button='go-a',preview=false,ready=()
       if(!jot){onFail(Error('That address has no Jot key in it. Copy it from the browser where Jot works.'));return;}
       try{localStorage.setItem('loom-jot',JSON.stringify(jot));}catch{onFail(Error('This browser will not store the key.'));return;}
       explain();
+      if(sending)form.requestSubmit();
     };
     link.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();save.onclick();}};
     row.append(link,save,cancel);
-    plan.classList.remove('warn-a');
-    plan.replaceChildren(el('span','','Paste the full address you open Jot with. Or open Jot in this browser and use its Loom link. You only do this once.'),row);
+    // A saved reply is already in Loom, so only a new one can be kept without sending it.
+    if(sending&&!unsent){
+      const keep=el('button','link-a','Save without sending');keep.type='button';keep.onclick=()=>deliver(true);row.append(keep);
+    }
+    plan.classList.toggle('warn-a',sending);
+    plan.replaceChildren(el('span','',(sending?'Not sent yet: this browser needs Jot’s key. ':'')+
+      'Paste the full address you open Jot with. Or open Jot in this browser and use its Loom link. You only do this once.'),row);
     link.focus();
   }
   explain();
-  form.onsubmit=async ev=>{
-    ev.preventDefault();
+  form.onsubmit=ev=>{ev.preventDefault();deliver(false);};
+  async function deliver(saveOnly){
     const text=input.value.trim();
-    if(!text||send.disabled||!ready())return;
+    if(!text&&!unsent||send.disabled||!ready())return;
+    if(!preview&&!saveOnly&&agentStarts(e)&&!agentJotKey()){connect(true);return;}
     send.disabled=true;input.readOnly=true;
     try{
-      const how=preview?'sample':await sendAgentReply(e,text,request);
+      const how=preview?'sample':saveOnly?(await saveAgentReply(e,text,request),'saved'):await sendAgentReply(e,text,request);
       onSent(agentSentNote(e,how),how);
     }catch(err){
-      onFail(err.status===409?Error('This changed while you were writing. Copy your answer, then open it again.'):err);
       send.disabled=false;input.readOnly=false;
+      if(err.connect)connect(true);
+      onFail(err.status===409?Error('This changed while you were writing. Copy your answer, then open it again.'):err);
     }
-  };
+  }
   return box;
 }
 
@@ -977,6 +1005,10 @@ function viewAgents(target,inboxOnly=false){
     const key=e.kind==='stuck'?'s'+e.id+'-'+e.thread.stage:e.jot?'j'+e.id+'-'+e.revision:e.reply_name;
     if(e.kind==='stuck'){
       box.append(taskBody(e.thread,false));
+      // Whatever a reply can move on is moved on from here.
+      const to=e.thread.jot&&agentReplyTarget(e.thread.jot);
+      if(to&&agentStarts(to))box.append(agentReplyForm(to,{request:api,preview:pref.preview,onFail:err=>note(err.message),
+        onSent:text=>{resolved.add(key);box.remove();note(text);tries=4;poll();}}));
       const row=el('div','row-a acts-a');row.append(el('span','grow-a'));
       if(!pref.preview)row.append(textButton('Open jot',()=>openJotById(e.id)));
       box.append(row);

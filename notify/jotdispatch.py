@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agentrun  # noqa: E402
 import jotnotify as jn  # noqa: E402
 
-WORKING = "agent:working"
+WORKING = jn.WORKING_TAG
 HANDOFF = "handoff:"
 MAX_HANDOFFS = 3        # per reply, so two machines can't pass a jot back and forth for ever
 MAX_AGE = 6 * 3600      # a reply older than this is history, not a request (outlasts the hourly cap)
@@ -37,8 +37,8 @@ GPU_RE = re.compile(r"\b(comfy\w*|gpu|cuda|sdxl|stable diffusion|render\w*|upsca
                     r"(generate|make|create|draw) (an? |some )?(image|picture|photo)s?)\b", re.I)
 
 PROMPT = """You were started by Loom's reply dispatcher: the user replied from their phone to Loom jot {id}.
-loom_get it. Its last "you:" line is the instruction; the text above it is the context (often a
-question an agent asked). This machine is {host}.{extra}
+loom_get it. What the user wrote ("you:") since the last agent message is the instruction, all of it
+if there is more than one; the text above that is the context (often a question an agent asked). This machine is {host}.{extra}
 
 - Do what the reply asks and nothing beyond it. If it is unclear or needs a decision, don't guess: ask.
 - Never push, deploy, delete, or send email or messages unless the reply explicitly asks for it.

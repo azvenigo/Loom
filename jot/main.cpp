@@ -303,7 +303,7 @@ namespace
     //                         and the messages agents sent to the phone
     //   PUT    /jot/push      this phone's push subscription, one slot, last write wins
     //   DELETE /jot/push      turn reminders off
-    //   POST   /jot/remind    {"id":N,"action":"snooze"|"mute"|"unmute"|"done"|"seen"|"reply",...}, one line appended
+    //   POST   /jot/remind    {"id":N,"action":"snooze"|"mute"|"unmute"|"done"|"seen"|"reply"|"send",...}, one line appended
     crow::response HandleNotify(const crow::request& req, const std::string& sDir, std::mutex& mtx)
     {
         if (req.url == "/jot/upcoming")

@@ -253,6 +253,31 @@ class Run(unittest.TestCase):
         state = jn.read_json(os.path.join(self.dir.name, "state.json"), None)
         self.assertEqual(state["replies"], [{"id": 7, "at": t0 + 60}])   # what jotdispatch acts on
 
+    def test_send_hands_a_saved_reply_to_an_agent(self):
+        def sent(tags, reply=""):
+            j = {"id": 7, "text": "which?\n\nyou: b", "tags": tags}
+            got = []
+            with mock.patch.object(jn, "edit", lambda url, tid, change: got.append(change(j)) or got[0] is not None):
+                jn.send_reply("http://x", 7, reply)
+            return got[0]
+        saved = ["for:human", "notify:seen", "replied", "reply:loom"]
+        self.assertEqual(sent(saved), {"tags": ["for:human", "notify:seen", "replied"], "editor": "user"})
+        self.assertEqual(sent(saved, "and c")["text"], "which?\n\nyou: b\n\nyou: and c")
+        self.assertEqual(sent(["notify:seen"], "more")["tags"], ["notify:seen", "replied"])
+        self.assertIsNone(sent(["notify:seen"]))                            # nothing to send
+        self.assertIsNone(sent(["todo"], "hi"))                             # not a conversation
+        self.assertIsNone(sent(["replied", "agent:working"], "hi"))         # an agent has it
+
+    def test_send_is_recorded_for_the_dispatcher(self):
+        t0, got = 1_800_000_000 + 3 * H, []
+        self.tick(t0, [])
+        with mock.patch.object(jn, "send_reply", lambda url, tid, text: got.append((tid, text)) or tid == 7):
+            self.tick(t0 + 60, [], [{"id": 7, "action": "send"}, {"id": 8, "action": "send", "text": " x "},
+                                    {"id": 9, "action": "send", "text": 5}])
+        self.assertEqual(got, [(7, ""), (8, "x")])
+        state = jn.read_json(os.path.join(self.dir.name, "state.json"), None)
+        self.assertEqual(state["replies"], [{"id": 7, "at": t0 + 60}])
+
     def test_old_phone_answer_cannot_reply_to_new_turn(self):
         with mock.patch.object(jn.urllib.request, "urlopen") as u:
             u.return_value.__enter__.return_value.read.return_value = \

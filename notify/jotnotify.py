@@ -85,6 +85,7 @@ MAX_NOTES = 30           # listed on the page, newest first
 NOTE_CHARS = 600         # of a message's text on the page; the push itself carries less
 FULL_CHARS = 8000        # of the whole jot, behind "Show all" on the page
 REPLY_TAG = "replied"    # the human answered; an agent removes it once it has acted
+WORKING_TAG = "agent:working"   # an agent has the jot (jotdispatch.py)
 REPLY_CHARS = 1000       # longest reply kept; the page stops at the same length
 MAX_REPLIES = 50         # recent replies kept in state.json for jotdispatch
 
@@ -325,6 +326,22 @@ def add_reply(loom_url, tid, reply, revision=None):
     return edit(loom_url, tid, change)
 
 
+def send_reply(loom_url, tid, reply=""):
+    """Hand a conversation to an agent when its message is no longer waiting: the user's reply was only
+    saved in Loom (reply:loom), or was never picked up, or comes after the message was read. With no
+    text there must be a reply already. A jot an agent holds, or one that is no conversation, is left alone."""
+    def change(j):
+        tags = j.get("tags") or []
+        if WORKING_TAG in tags or not (REPLY_TAG in tags or (reply and (NOTE_TAG in tags or NOTE_SEEN in tags))):
+            return None
+        body = {"tags": [t for t in seen_tags(tags) if t not in (REPLY_TAG, "reply:loom")] + [REPLY_TAG],
+                "editor": "user"}
+        if reply:
+            body["text"] = (j.get("text") or "").rstrip() + "\n\nyou: " + reply
+        return body
+    return edit(loom_url, tid, change)
+
+
 def retag(loom_url, tid, change):
     """Replace a jot's tags with change(tags); None leaves it alone."""
     def fields(j):
@@ -353,7 +370,7 @@ def edit(loom_url, tid, change):
 
 
 def take_actions(notify_dir, state, open_ids, now, loom_url=None, note_ids=()):
-    """Apply snooze/mute/done/seen/reply lines posted through jot. Every field is validated here.
+    """Apply snooze/mute/done/seen/reply/send lines posted through jot. Every field is validated here.
     Returns (ids marked done, message ids dismissed or answered), so the caller can drop them from
     this run."""
     done, seen = set(), set()
@@ -383,6 +400,17 @@ def take_actions(notify_dir, state, open_ids, now, loom_url=None, note_ids=()):
             state["test_requested"] = True
             continue
         if not isinstance(tid, int) or isinstance(tid, bool):
+            continue
+        if action == "send":
+            text = a.get("text", "")
+            if not loom_url or not isinstance(text, str) or tid in seen:
+                continue
+            try:
+                if send_reply(loom_url, tid, text.strip()[:REPLY_CHARS]):
+                    state["replies"] = (state.get("replies", []) + [{"id": tid, "at": int(now)}])[-MAX_REPLIES:]
+                    seen.add(tid)
+            except (OSError, ValueError, KeyError) as e:
+                log(f"jotnotify: could not send {tid}: {e}")
             continue
         if action in ("seen", "reply"):
             reply = a.get("text")

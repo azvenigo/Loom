@@ -272,13 +272,14 @@ The Jot mobile app still handles `notify` pushes, and a reply there starts the p
 
 To start an agent with a reply typed in Loom, open Loom once from the Loom link on Jot's page, or
 choose **Connect** under a reply box and paste the address you open Jot with. The link passes Jot's address and key in the URL fragment. Loom keeps them in the browser,
-never on the server, and posts your replies to Jot's `/jot/remind`. Without the key, a reply is
-saved in Loom only, and the reply box says so before you send. **Sample data** uses made-up events.
+never on the server, and posts your replies to Jot's `/jot/remind`. Without the key, **Send** asks for
+it and keeps what you typed; **Save without sending** stores the reply in Loom only. A saved reply can
+be sent later from its card or the jot, with **Send to an agent**. **Sample data** uses made-up events.
 Sound starts off.
 
 A task can be stuck in several ways:
 
-- a reply saved in Loom only, which never starts an agent;
+- a reply saved in Loom only, which starts no agent until you send it;
 - a reply the dispatcher never picked up;
 - a run that failed or stopped reporting;
 - a linked `todo` that nothing has picked up.

@@ -5172,7 +5172,7 @@ function renderDetail(){
   /* ---- reply: a message to the user, or a jot marked for them. Same box as on the Agents tab. */
   const answerTo=!isNew&&agentReplyTarget(sel);
   if(answerTo&&answerTo.kind!=='ask'){
-    const anSect=sect(answerTo.kind==='notify'?'reply to this message':'waiting on you');
+    const anSect=sect({notify:'reply to this message',again:'reply to this message',unsent:'your reply was not sent'}[answerTo.kind]||'waiting on you');
     if(answerTo.kind==='notify'&&answerTo.question)anSect.append(el('div','rpq',answerTo.question));
     anSect.append(agentReplyForm(answerTo,{request:api,button:'btn tiny primary',
       ready:()=>{if(!detailDirty())return true;toast('Save your other edits first','err');return false;},

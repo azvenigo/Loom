@@ -187,7 +187,8 @@ test('a task shows who holds it, the hops it took, and why it is stuck', () => {
     th = m.threads.find(t=>t.id===9);
     assert.equal(th.stage,'saved');
     assert.equal(th.asked,'why not hand it on?');
-    assert.match(th.stuck,/saved in Loom only/);
+    assert.match(th.stuck,/not sent to an agent/);
+    assert.equal(agentReplyTarget(th.jot).kind,'unsent');
 
     // A live run is not stuck; a silent one is.
     ev.push(event(30,'reply',{id:9,seq:4,summary:'go'}),event(20,'start',{id:9,task:'r2',device:'build'}));
@@ -221,7 +222,7 @@ test('each computer gets a shape from its inventory role, or else its name', () 
     assert.equal(agentKind('travel-laptop'),'laptop');
 });
 
-test('a reply goes through Jot when Loom holds its key, and is only saved without one', async () => {
+test('a reply goes through Jot with its key, and is never quietly saved without one', async () => {
     const e={kind:'notify',id:'10',revision:11,jot:{}};
     const posts=[];
     const how=await sendAgentReply(e,'go',null,{url:'http://jot.test',k:'a b'},async(url,o)=>{posts.push([url,o]);return {ok:true};});
@@ -229,15 +230,34 @@ test('a reply goes through Jot when Loom holds its key, and is only saved withou
     assert.equal(posts[0][0],'http://jot.test/jot/remind?k=a%20b');
     assert.equal(posts[0][1].headers['Content-Type'],'text/plain');
     assert.deepEqual(JSON.parse(posts[0][1].body),{id:10,action:'reply',text:'go',revision:11});
-    await assert.rejects(sendAgentReply(e,'go',null,{url:'http://jot.test',k:'x'},async()=>({ok:false,status:404})),/Open Loom from Jot/);
+    await assert.rejects(sendAgentReply(e,'go',null,{url:'http://jot.test',k:'x'},async()=>({ok:false,status:404})),e=>e.connect&&/did not accept/.test(e.message));
+    await assert.rejects(sendAgentReply(e,'go',null,{url:'http://jot.test',k:'x'},async()=>{throw TypeError('x');}),e=>e.connect&&/Could not reach/.test(e.message));
 
     const writes=[];
-    const saved=await sendAgentReply(e,'go',async(path,options)=>{
+    const request=async(path,options)=>{
         if(!options)return {id:10,updated:11,text:'Q?',tags:['notify']};
         writes.push(path);
-    },null,()=>assert.fail("posted without a key"));
-    assert.equal(saved,'saved');
+    };
+    const none=()=>assert.fail("posted without a key");
+    await assert.rejects(sendAgentReply(e,'go',request,null,none),e=>e.connect);
+    assert.deepEqual(writes,[]);
+    assert.equal(await sendAgentReply({...e,kind:'note'},'go',request,null,none),'saved');
     assert.deepEqual(writes,['/jots/10?expect_updated=11']);
+});
+
+test('a reply that was only saved can be sent from the jot, with or without more text', async () => {
+    const hour=3600000,jot=(tags,age=0)=>({id:10,updated:(now-age)*1000,text:'Q?\n\nyou: yes',tags});
+    const kind=(tags,age)=>(agentReplyTarget(jot(tags,age),now)||{}).kind;
+    assert.equal(kind(['for:human','notify:seen','replied','reply:loom']),'unsent');
+    assert.equal(kind(['notify:seen','replied']),undefined);            // on its way
+    assert.equal(kind(['notify:seen','replied'],7*hour),'unsent');      // too old to be picked up
+    assert.equal(kind(['notify:seen','agent:working']),undefined);
+    assert.equal(kind(['for:human','notify:seen']),'again');
+    const bodies=[],post=async(url,o)=>{bodies.push(JSON.parse(o.body));return {ok:true,status:204};},key={url:'http://jot.test',k:'x'};
+    const e=agentReplyTarget(jot(['notify:seen','replied','reply:loom']),now);
+    assert.equal(await sendAgentReply(e,'',null,key,post),'sent');
+    assert.equal(await sendAgentReply(e,'and this',null,key,post),'sent');
+    assert.deepEqual(bodies,[{id:10,action:'send'},{id:10,action:'send',text:'and this'}]);
 });
 
 test('the sky shows each computer, its agents, a bead per task and what waits on you', () => {
@@ -349,7 +369,7 @@ test('links in a message are found without the punctuation around them', () => {
 test('the reply box says what sending does, and takes the key from a Jot address', () => {
     assert.match(agentReplyPlan({kind:'notify',jot:{}},{url:'x',k:'y'}).text,/starts an agent/);
     const off = agentReplyPlan({kind:'notify',jot:{}},null);
-    assert.ok(off.connect&&/no agent will start/.test(off.text));
+    assert.ok(off.connect&&/connect it to Jot/.test(off.text));
     assert.match(agentReplyPlan({kind:'question',agent:'claude'},null).text,/Claude looks for it/);
     assert.deepEqual(plain(agentJotLink(' http://jot.example:81/?k=abc ')),{url:'http://jot.example:81',k:'abc'});
     assert.deepEqual(plain(agentJotLink('http://loom.example/m#waiting&jot=http%3A%2F%2Fjot.example&k=abc')),
