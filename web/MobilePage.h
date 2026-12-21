@@ -382,7 +382,7 @@ async function markDone(){
   const j=S.cur;if(!j)return;
   const tags=[...new Set([...(j.tags||[]),'status:done'])];   // todo stays: the pair is the record
   try{
-    await api('/jots/'+j.id+'?expect_updated='+j.updated,{method:'PATCH',body:{tags}});
+    await api('/jots/'+j.id+'?expect_updated='+j.updated,{method:'PATCH',body:{tags,editor:store.get('editor')||'user'}});
     toast('Done');close($('#view'));load();
   }catch(e){
     if(e.status===409)toast('Changed elsewhere - reopen it and try again',true);else fail(e);

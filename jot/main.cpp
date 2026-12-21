@@ -676,7 +676,7 @@ int main(int argc, char* argv[])
             return Deny();
         }
 
-        // Loom's Project Space posts replies to /jot/remind from its own origin, with the token the
+        // Loom's Aether page posts replies to /jot/remind from its own origin, with the token the
         // Jot page handed it. A header would need a CORS preflight, which crow answers itself before
         // this handler runs, so that one POST may carry ?k= too. The token is never a cookie, so the
         // open Access-Control-Allow-Origin on its answer gives a page nothing it did not already hold.

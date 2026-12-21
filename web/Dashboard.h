@@ -2082,8 +2082,8 @@ R"HTML(
        due date, and stops being one the moment none of those apply.</p>
 
     <h3>Tabs</h3>
-    <p><b>Agents</b> - Project Space shows agents on each device, project tasks, questions and handoffs.
-       Point at anything to see what it is; click it to open it. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
+    <p><b>Aether</b> - a map of your computers and agents, with a colored token for each project that travels the roads between them.
+       Point at a token to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
        Click the centre to answer what is waiting on you. Sample data sends nothing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
        and drift warnings, all at a glance.<br>
@@ -2481,7 +2481,7 @@ const NAV_ICONS={
   activity:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'+
     '<path d="M2.2 13.2V9.4M6.1 13.2V5.6M10 13.2V7.8M13.9 13.2V3.2"/></svg>'
 };
-const VIEWS=[['todos','TODOs'],['dashboard','Dashboard'],['agents','Agents'],['search','Search'],['tags','Tags'],
+const VIEWS=[['todos','TODOs'],['dashboard','Dashboard'],['agents','Aether'],['search','Search'],['tags','Tags'],
              ['history','History'],['activity','Activity'],['health','Health']];
 /* A bare refresh used to always reopen Dashboard, discarding whatever tab you'd actually been on -
    restore the last one instead of defaulting past it. Checked against VIEWS rather than trusted
@@ -2827,9 +2827,10 @@ async function setUnprocessed(j,val){
 async function toggleDone(j,markDone){
   const tags=(j.tags||[]).filter(t=>t!=='status:done');
   if(markDone)tags.push('status:done');
+  // Signed, or the history would credit the tick to whoever edited the jot last.
   const exp=j.updated||j.id;
   return api('/jots/'+j.id+'?expect_updated='+exp,
-    {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({tags})});
+    {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({tags,editor:'user'})});
 }
 /* The check-in-a-box, defined once. Both Complete buttons draw from here so they can't drift
    apart the way two hand-written copies of an icon do. Empty box = not done yet, the same box with
@@ -5161,7 +5162,7 @@ function renderDetail(){
       try{
         await api('/jots/'+sel.id+'?expect_updated='+(sel.updated||sel.id),
           {method:'PATCH',headers:{'Content-Type':'application/json'},
-           body:JSON.stringify({text:text,tags:tags})});
+           body:JSON.stringify({text:text,tags:tags,editor:'user'})});
         toast('Sent back to triage');
         sel=null;await refreshStats();render();
       }catch(e){toast(e.status===409?'Conflict - someone else changed this jot. Close and reopen.':e.message,'err');}
@@ -5169,7 +5170,7 @@ function renderDetail(){
     rpFoot.append(rpBtn);
   }
 
-  /* ---- reply: a message to the user, or a jot marked for them. Same box as on the Agents tab. */
+  /* ---- reply: a message to the user, or a jot marked for them. Same box as on the Aether tab. */
   const answerTo=!isNew&&agentReplyTarget(sel);
   if(answerTo&&answerTo.kind!=='ask'){
     const anSect=sect({notify:'reply to this message',again:'reply to this message',unsent:'your reply was not sent'}[answerTo.kind]||'waiting on you');

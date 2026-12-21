@@ -240,22 +240,31 @@ because transactions and bytes cannot share a y-axis without the scaling factor 
 correlation, and because bytes-in is routinely two orders of magnitude under bytes-out. Each row
 prints its own peak, which is what keeps the rows from being read against each other.
 
-### Project Space
+### Aether
 
-Open the **Agents** tab to see what your agents are doing. You sit at the centre. Each computer
+Open the **Aether** tab to see what your agents are doing. You sit at the centre. Each computer
 appears around you, with an icon that matches its role in the `home-inventory` jot or its name.
-That computer's agents are shown beneath it, each with its own mark. An active agent glows and
-has a spinning ring. An agent that is waiting on you pulses amber, and a dashed amber line runs
-from it to the centre. An idle agent is dimmed. Under each computer, a short line names the
-project and the work of each busy agent.
+That computer's agents are shown beneath it, each with its own mark. An active agent glows, has a
+spinning ring and takes the color of the project it is working on. An agent that is waiting on you
+pulses amber. An idle agent is pale and dimmed. Under each computer, a short line names the project
+and the work of each busy agent.
 
-Each conversation jot is a task. It is drawn as a thread from you through the machines it has
-passed, with a bead on the machine that holds it now. The thread animates while the task moves
-and turns red when the task is stuck.
+Roads join you to every computer and the computers to each other. Each project is a token with its
+own color and icon, the same in every browser. The token sits on the computer where the project is
+being worked on, rides the road while it is handed over, and comes to rest beside you when it waits
+for your answer (`?`) or is stuck (`!`). Moving dots run out along the road to work under way, and
+in along the road from an agent that asked you something. A project that waits on you while an agent
+works on it elsewhere has two tokens. A quiet project stays where it was last worked on for a day.
 
-Point at anything on the map, and the panel above it says what the thing is, how it is doing and
-whether it needs you. On a phone, tap instead. Click or tap a computer, an agent, a line, a bead or
-the centre to open the details and reply. The **?** button shows the map key, a small card of symbols beside
+A jot belongs to the project that its topical tags name. When it has several, the one its name or
+summary mentions wins. Work on a project shows when an agent writes to Loom or reports a run, so an
+agent that never touches Loom is not on the map.
+
+Point at a token, and a card beside it shows its state and the jots to open: the ones behind this
+task, the project's open to-dos and its recent jots. The map holds still while the card is open.
+Point at anything else, and the panel above the map says what the thing is, how it is doing and
+whether it needs you. On a phone, tap instead. Click or tap a token, a computer, an agent, a line
+or the centre to open the details and reply. The **?** button shows the map key, a small card of symbols beside
 the map. Point at a symbol to see what it means. The clock icon shows the timeline and the event stream.
 
 Device labels come from reports, the server hostname, the `home-inventory` jot or exact address
@@ -264,7 +273,7 @@ notes in the access list.
 **Waiting on you** collects triage questions, messages tagged `notify`, and questions that
 devices report. Tap the centre to see them. Each card shows the whole question. **Show background**
 opens the rest of the conversation and the linked jots inside the card, with any page they link to.
-You can reply from the Agents tab, from **Waiting** on Loom's phone page at `/m`, or from the jot
+You can reply from the Aether tab, from **Waiting** on Loom's phone page at `/m`, or from the jot
 itself in either place. A jot tagged `for:human` has a reply box too. Loom saves your reply to the
 jot, or to the address the question gave.
 

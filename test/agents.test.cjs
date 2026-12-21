@@ -6,10 +6,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../web/Agents.h'), 'utf8');
 const names = 'agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,'+
-    'agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,agentName,agentLetter';
+    'agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,agentName,agentLetter,'+
+    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons';
 const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,
     agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,
-    agentName,agentLetter} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
+    agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
     source.lastIndexOf(')AGENTS"')) + '\n({'+names+'})',{URL,URLSearchParams});
 
 const now = 4_000_000;
@@ -260,7 +261,7 @@ test('a reply that was only saved can be sent from the jot, with or without more
     assert.deepEqual(bodies,[{id:10,action:'send'},{id:10,action:'send',text:'and this'}]);
 });
 
-test('the sky shows each computer, its agents, a bead per task and what waits on you', () => {
+test('the sky shows each computer, its agents, a token per task and what waits on you', () => {
     const ev = [
         event(4000,'start',{agent:'claude',device:'gpu',task:'old'}),
         event(3990,'finish',{agent:'claude',device:'gpu',task:'old'}),
@@ -274,8 +275,9 @@ test('the sky shows each computer, its agents, a bead per task and what waits on
     assert.match(sky.svg,/aria-label="gpu"/);
     assert.match(sky.svg,/class="agent-a[^"]*live-a"[^>]*aria-label="Claude on build"/);
     assert.match(sky.svg,/class="station-a dormant-a"/);
-    assert.match(sky.svg,/class="bead-a"[^>]*aria-label="Running: App icon"/);
-    assert.ok(sky.hits.some(h=>h.kind==='thread'&&h.item.id===9));
+    assert.match(sky.svg,/class="task-a live-a"[^>]*aria-label="App icon: Running"/);
+    assert.ok(sky.hits.some(h=>h.kind==='task'&&h.item.threads[0]?.id===9&&h.item.place==='build'));
+    assert.equal(sky.svg.match(/class="road-a/g).length,3,'a road to each computer and one round');
     assert.equal(agentSky(m,now,{width:900}).sig,sky.sig);
     assert.ok(sky.H>sky.W*.4);
     assert.ok(agentSky(m,now,{width:380}).H>380);
@@ -335,7 +337,7 @@ test('a read is named by its client and says what it is doing', () => {
 test('every mark and stage on the map has an entry in the key', () => {
     const drawn = agentLegend().flatMap(([,rows])=>rows);
     assert.ok(drawn.every(([mark,text])=>mark&&text));
-    for(const [,path] of Object.values(agentMarks))assert.ok(drawn.some(([mark])=>mark.includes(path)));
+    for(const path of Object.values(agentMarks))assert.ok(drawn.some(([mark])=>mark.includes(path)));
     assert.deepEqual(plain(agentLegendStages.flatMap(([stages])=>stages)).sort(),Object.keys(agentStageColors).sort());
     for(const [stages] of agentLegendStages)for(const s of stages)assert.equal(agentStageColors[s],agentStageColors[stages[0]]);
 });
@@ -355,7 +357,7 @@ test('anything on the map can be described, and says whether it needs you', () =
     assert.match(by('Codex on build').state,/Which size\?/);
     assert.match(by('Codex on build').act,/^Needs you/);
     assert.match(by('You').state,/1 thing is waiting on you/);
-    assert.ok(hits.some(h=>h.kind==='call'));
+    assert.ok(hits.some(h=>h.kind==='task'&&h.item.stage==='yours'&&h.item.from==='build'));
     assert.match(svg,/class="reach-a" data-k=/);
 });
 
@@ -386,4 +388,66 @@ test('a jot marked for the user can be answered in place, and keeps its tags', a
     await saveAgentReply(agentReplyTarget(jot),'the first',async(url,init)=>{sent.push([url,init]);return jot;});
     assert.equal(sent[1][0],'/jots/1?expect_updated=5');
     assert.deepEqual(JSON.parse(sent[1][1].body),{text:'Pick one.\n\nyou: the first',tags:['for:human','design'],editor:'user'});
+});
+
+const tags = (...names) => agentKnownTags(names.map((tag,i)=>({tag,count:1,first:100+i})));
+
+test('a jot belongs to the project its title mentions, and each project keeps its color', () => {
+    const known = tags('app','photo-tool','site','todo','type:project');
+    assert.deepEqual([...known.keys()],['app','photo-tool','site']);
+    assert.equal(agentTopic({name:'photo-tool-monitors',tags:['app','photo-tool','todo']},known),'photo-tool');
+    assert.equal(agentTopic({summary:'Photo-tool: crash on start',topic:'app'},known),'photo-tool');
+    assert.equal(agentTopic({summary:'Crash on start',topic:'app'},known),'app');
+    assert.equal(agentTopic({tags:['todo','for:agent']},known),'');
+    assert.equal(agentTopic({summary:'A note for myPhotos',tags:['app']},tags('app','myphotos')),'myphotos');
+    assert.equal(agentTopic({summary:'A note for the Site',tags:['app']},known),'app');
+    const later = tags('app','photo-tool','site','newer');
+    assert.equal(agentLook('site',known).color,agentLook('site',later).color);
+    assert.notEqual(agentLook('site',known).color,agentLook('app',known).color);
+    assert.equal(new Set(agentTaskColors).size,agentTaskColors.length);
+    for(const t of known.keys())assert.ok(agentTaskIcons[agentLook(t,known).icon]);
+});
+
+test('a project waits on you and is worked on elsewhere at the same time', () => {
+    const known = tags('app','site');
+    const ev = [
+        event(60,'notify',{id:9,seq:1,agent:'claude',device:'build',summary:'Which size?',topic:'app'}),
+        event(20,'write',{id:12,seq:2,agent:'claude',device:'laptop',summary:'App builds',topic:'app'}),
+        event(5000,'write',{id:13,seq:3,agent:'claude',device:'laptop',summary:'Site is up',topic:'site'}),
+        event(6000,'write',{id:14,seq:4,agent:'claude',device:'build',summary:'Site draft',topic:'site'})
+    ];
+    const jots = [{id:9,tags:['notify','app'],summary:'App icon',text:'claude: Which size?'}];
+    const m = agentModel(ev,now,60,jots,new Map(),[],jots,[],known);
+    const app = m.tasks.filter(p=>p.tag==='app').map(p=>[p.place,p.stage,p.from]);
+    assert.deepEqual(plain(app).sort(),[['You','yours','build'],['laptop','running','']]);
+    assert.equal(m.tasks.find(p=>p.tag==='app').name,'App');
+    assert.deepEqual(plain(m.tasks.filter(p=>p.tag==='site').map(p=>[p.place,p.stage])),[['laptop','done']]);
+    const sky = agentSky(m,now,{width:900});
+    const color = agentLook('app',known).color;
+    assert.equal(sky.svg.split(`class="flow-a" d="`).length-1,2);
+    assert.ok(sky.svg.includes(`style="--g:${color}" aria-label="Claude on laptop"`));
+    assert.deepEqual([...sky.places.get('app')].sort(),['You','laptop']);
+});
+
+test('a task rides its road while queued, and travels once when it changes hands', () => {
+    const jots = [{id:9,tags:['replied','app'],summary:'App icon'}];
+    const ev = [
+        event(300,'notify',{id:9,seq:1,agent:'claude',device:'build',summary:'Which size?'}),
+        event(10,'reply',{id:9,seq:2,agent:'user',device:'',summary:'Large'})
+    ];
+    const queued = agentModel(ev,now,60,[],new Map(),[],jots,[]);
+    assert.equal(queued.tasks[0].stage,'queued');
+    const sky = agentSky(queued,now,{width:900});
+    assert.match(sky.svg,/animateMotion dur="5s"/);
+    assert.doesNotMatch(agentSky(queued,now,{width:900,still:true}).svg,/animateMotion/);
+    ev.push(event(5,'start',{id:9,agent:'claude',device:'build',task:'r'}));
+    const running = agentModel(ev,now,60,[],new Map(),[],[{...jots[0],tags:['agent:working','app']}],[]);
+    assert.match(agentSky(running,now,{width:900,was:sky.places}).svg,/class="move-a"/);
+    assert.doesNotMatch(agentSky(running,now,{width:900}).svg,/class="move-a"/);
+});
+
+test('a to-do ticked in a page does not put its last editor on the map', () => {
+    const m = agentModel([event(5,'done',{id:7,seq:1,agent:'codex',device:'proxy',topic:'app',summary:'Fix it'})],now,60,[]);
+    assert.equal(m.fleet.length,0);
+    assert.equal(m.tasks.length,0);
 });

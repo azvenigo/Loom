@@ -297,9 +297,14 @@ def when_text(todo, now):
 
 def mark_done(loom_url, tid):
     """Add status:done to an open todo in Loom - todo stays, the pair is the record of the work.
-    Only for an id already known to be an open todo with a due date."""
-    retag(loom_url, tid, lambda tags: tags + ["status:done"]
-          if "todo" in tags and "status:done" not in tags else None)
+    Only for an id already known to be an open todo with a due date. Signed as the user, or the
+    history would credit it to whoever edited the jot last."""
+    def change(j):
+        tags = j.get("tags") or []
+        if "todo" not in tags or "status:done" in tags:
+            return None
+        return {"tags": tags + ["status:done"], "editor": "user"}
+    edit(loom_url, tid, change)
 
 
 def seen_tags(tags):

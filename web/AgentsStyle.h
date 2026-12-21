@@ -1,5 +1,5 @@
 R"AGENTS(
-/* A night sky, so the agents' light reads: computers as docks round you, agents on them, tasks as beads. */
+/* A night sky, so the agents' light reads: computers as docks round you, agents on them, tasks as tokens on the roads between. */
 #list:has(.ag){background:radial-gradient(ellipse at 50% 0,#1a1f4a,transparent 60%),#070b18;padding:20px 24px 48px}
 #side{overflow-y:auto}
 .ag{--edge:#26335a;--muted:#9daec7;--mint:#58f2c8;--gold:#ffc575;--cyan:#6adfff;
@@ -24,7 +24,6 @@ R"AGENTS(
 @keyframes a-flow{to{stroke-dashoffset:-17}}
 @keyframes a-glow{50%{opacity:.55}}
 @keyframes a-ring{50%{transform:scale(1.13);stroke-opacity:.3}}
-@keyframes a-halo{50%{transform:scale(1.7);opacity:.05}}
 @keyframes a-in{from{opacity:0;transform:translateX(14px)}}
 @keyframes a-up{from{opacity:0;transform:translateY(18px)}}
 
@@ -79,7 +78,6 @@ R"AGENTS(
 .ag .sky-a [data-k]{cursor:pointer;outline:none}
 .ag .name-a{font-size:13.5px;font-weight:600;fill:#f2f5ff;letter-spacing:.01em}
 .ag .doing-a{font-size:11.5px}
-.ag .sky-a .bead-label-a{font-size:11.5px;font-weight:500;fill:#e9eeff}
 .ag .hush-a{font-size:13px;fill:var(--muted)}
 
 /* Computers. */
@@ -111,19 +109,47 @@ R"AGENTS(
 .ag .agent-a.wait-a{opacity:1;filter:none}
 .ag .agent-a.wait-a .spin-a{opacity:1;stroke:var(--gold);stroke-dasharray:none;animation:a-ring 1.8s ease-in-out infinite}
 
-/* Tasks: a thread through every hop, a bead where it is now. */
-.ag .thread-a{fill:none;stroke-width:2;stroke-opacity:.42;stroke-linecap:round}
-.ag .flow-a{fill:none;stroke-width:2.6;stroke-dasharray:3 14;stroke-linecap:round;animation:a-flow 1.4s linear infinite}
-.ag .call-a{fill:none;stroke:var(--gold);stroke-width:1.7;stroke-dasharray:2 7;stroke-linecap:round;opacity:.8;
-  animation:a-flow 1.2s linear infinite}
+/* Roads: a soft kerb of light, a dark bed and a broken centre line. One in use takes the task's color. */
+.ag .kerb-a,.ag .bed-a,.ag .mid-a{fill:none;stroke-linecap:round}
+.ag .kerb-a{stroke:color-mix(in srgb,var(--p,#6f8dff) 46%,transparent);stroke-width:21;transition:stroke .5s}
+.ag .bed-a{stroke:#0c1440;stroke-width:18}
+.ag .mid-a{stroke:#93abff;stroke-opacity:.34;stroke-width:1.2;stroke-dasharray:7 9}
+.ag .ring-road-a{opacity:.5}
+.ag .road-a.lit-a .kerb-a{filter:drop-shadow(0 0 7px var(--p))}
+.ag .road-a.lit-a .mid-a{stroke-opacity:.12}
+.ag .flow-a{fill:none;stroke-width:4.6;stroke-dasharray:.1 16.9;stroke-linecap:round;animation:a-flow 1.1s linear infinite}
 /* A line is too thin to point at, so each has a wide unseen twin. */
-.ag .reach-a{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer}
-.ag .sky-a .faded-a{opacity:.32}
-.ag .halo-a{opacity:.28;transform-box:fill-box;transform-origin:center}
-.ag .core-a{stroke:#ffffffcc;stroke-width:1.2}
-.ag .bead-a:hover .core-a,.ag .bead-a:focus-visible .core-a{stroke-width:2.6}
-.ag .bead-a.stuck-a .halo-a{fill:#ff6b81;opacity:.5;animation:a-halo 1.6s ease-in-out infinite}
-.ag .bead-a.stuck-a .core-a{stroke:#ff6b81}
+.ag .reach-a{fill:none;stroke:transparent;stroke-width:18;pointer-events:stroke;cursor:pointer}
+
+/* Tasks: the disc is the project, the ring round it is how the task is doing. */
+.ag .grab-a{fill:transparent}
+.ag .face-a{fill:var(--p);stroke:#ffffffb0;stroke-width:1;filter:drop-shadow(0 0 7px color-mix(in srgb,var(--p) 70%,transparent))}
+.ag .task-icon-a{fill:none;stroke:#0a0e2c;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.ag .state-ring-a{fill:#0a0e2ccc;stroke:var(--s);stroke-width:2;transform-box:fill-box;transform-origin:center}
+.ag .task-a.live-a .state-ring-a{stroke-dasharray:9 7;animation:a-spin 3.2s linear infinite}
+.ag .task-a.wait-a .state-ring-a{stroke-width:2.6;animation:a-ring 2s ease-in-out infinite}
+.ag .task-a.stuck-a .state-ring-a{stroke-width:2.6;animation:a-ring 1.3s ease-in-out infinite}
+.ag .task-a.rest-a{opacity:.5}
+.ag .task-a:hover,.ag .task-a:focus-visible{opacity:1}
+.ag .task-a:hover .face-a,.ag .task-a:focus-visible .face-a{stroke:#fff;stroke-width:2.6}
+.ag .flag-a circle{fill:var(--s);stroke:#0a0e2c;stroke-width:1.5}
+.ag .sky-a .flag-a text{font-size:11px;font-weight:800;fill:#0a0e2c;stroke:none}
+.ag .sky-a .task-name-a{font-size:12px;font-weight:600;fill:color-mix(in srgb,var(--p) 60%,#fff)}
+
+/* The hover card beside a token. */
+.ag .peek-a{position:absolute;z-index:5;width:min(330px,calc(100% - 16px));max-height:calc(100% - 16px);overflow:auto;padding:12px;
+  border-radius:16px;scrollbar-width:thin;scrollbar-color:#3b4d8a transparent;background:linear-gradient(160deg,#241c66fa,#0b1c48fa);
+  border:1px solid #6478c8;box-shadow:0 18px 50px #01030cb3}
+.ag .task-badge-a{background:var(--g);color:#0a0e2c;border-color:#ffffffb0}
+.ag .task-badge-a svg{stroke-width:2.1}
+.ag .task-state-a{font-size:13px;color:#dfe8fb}
+.ag .task-state-a b{display:block;font-weight:550}
+.ag .task-state-a span{color:var(--muted)}
+.ag .task-state-a.need-a b{color:var(--gold)}
+.ag .jots-a{margin-top:10px;border-top:1px solid #ffffff1c}
+.ag .jots-head-a{margin:9px 0 3px;font-size:11.5px;color:var(--muted)}
+.ag .jot-row-a{width:100%;padding:6px 8px;background:none;border-color:transparent;font-size:12.5px;color:#dbe4f7}
+.ag .jot-row-a svg{width:13px;height:13px;opacity:.6}
 
 /* You. */
 .ag .ring-a{fill:none;stroke:#8fb2ff;stroke-opacity:.35;stroke-width:1.2;transform-box:fill-box;transform-origin:center}
