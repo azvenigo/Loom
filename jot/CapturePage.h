@@ -836,9 +836,14 @@ $('#spotSave').onclick=saveSpot;
 
 window.addEventListener('online',()=>flush(false));
 /* LINK TO LOOM's phone page, always shown when jot has --loom-url. Loom is on the private network,
-   so the link opens only while the phone is on the VPN. The page never reads anything from Loom. */
+   so the link opens only while the phone is on the VPN. The page never reads anything from Loom.
+   The fragment hands Loom this page's address and key, so a reply typed there goes through jot like
+   one typed here and can start an agent. A fragment never reaches a server or a log. */
 const LOOM=@@LOOM_URL@@;
-if(LOOM){$('#loom').href=LOOM+'/m#waiting';$('#loom').hidden=false;}
+if(LOOM){
+  $('#loom').href=LOOM+'/m#waiting&jot='+encodeURIComponent(location.origin)+'&k='+encodeURIComponent(K);
+  $('#loom').hidden=false;
+}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){flush(false);loadUpcoming();
   if($('#loc').checked)locate();}});
 if($('#loc').checked)locate();

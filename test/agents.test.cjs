@@ -5,8 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../web/Agents.h'), 'utf8');
-const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
-    source.lastIndexOf(')AGENTS"')) + '\n({agentHosts,agentModel,saveAgentReply,dismissAgentMessage})',{URL});
+const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
+    source.lastIndexOf(')AGENTS"')) + '\n({agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky})',{URL});
 
 const now = 4_000_000;
 function event(secondsAgo, kind, extra={}) {
@@ -201,4 +201,58 @@ test('a task shows who holds it, the hops it took, and why it is stuck', () => {
     m = agentModel(done,now,60,[],new Map(),[],[{id:11,tags:['notify:seen']}],[]);
     assert.equal(m.threads[0].stage,'done');
     assert.equal(m.threads[0].open,false);
+});
+
+test('each computer gets a shape from its inventory role, or else its name', () => {
+    const kinds = agentKinds([
+        '| Host | IP | Role |',
+        '| **alpha** | .10 | Main desktop. Has a laptop dock. |',
+        '| Lab Box | .11 | Storage server for the lab |',
+        '| beta | .12 | Synology NAS |'
+    ].join('\n'));
+    assert.equal(kinds.get('alpha'),'desktop');
+    assert.equal(kinds.get('lab box'),'server');
+    assert.equal(kinds.get('beta'),'nas');
+    assert.equal(agentKind('Jot mobile'),'phone');
+    assert.equal(agentKind('travel-laptop'),'laptop');
+});
+
+test('a reply goes through Jot when Loom holds its key, and is only saved without one', async () => {
+    const e={kind:'notify',id:'10',revision:11,jot:{}};
+    const posts=[];
+    const how=await sendAgentReply(e,'go',null,{url:'http://jot.test',k:'a b'},async(url,o)=>{posts.push([url,o]);return {ok:true};});
+    assert.equal(how,'sent');
+    assert.equal(posts[0][0],'http://jot.test/jot/remind?k=a%20b');
+    assert.equal(posts[0][1].headers['Content-Type'],'text/plain');
+    assert.deepEqual(JSON.parse(posts[0][1].body),{id:10,action:'reply',text:'go',revision:11});
+    await assert.rejects(sendAgentReply(e,'go',null,{url:'http://jot.test',k:'x'},async()=>({ok:false,status:404})),/Open Loom from Jot/);
+
+    const writes=[];
+    const saved=await sendAgentReply(e,'go',async(path,options)=>{
+        if(!options)return {id:10,updated:11,text:'Q?',tags:['notify']};
+        writes.push(path);
+    },null,()=>assert.fail("posted without a key"));
+    assert.equal(saved,'saved');
+    assert.deepEqual(writes,['/jots/10?expect_updated=11']);
+});
+
+test('the sky shows each computer, its agents, a bead per task and what waits on you', () => {
+    const ev = [
+        event(4000,'start',{agent:'claude',device:'gpu',task:'old'}),
+        event(3990,'finish',{agent:'claude',device:'gpu',task:'old'}),
+        event(30,'reply',{id:9,seq:1,summary:'swap the icon'}),
+        event(20,'start',{id:9,agent:'claude',device:'build',task:'r2'}),
+        event(5,'question',{agent:'codex',device:'build',summary:'Which size?'})
+    ];
+    const m = agentModel(ev,now,60,[],new Map(),[],[{id:9,tags:['agent:working'],summary:'App icon'}],[]);
+    const sky = agentSky(m,now,{width:900});
+    assert.match(sky.svg,/aria-label="build"/);
+    assert.match(sky.svg,/aria-label="gpu"/);
+    assert.match(sky.svg,/class="agent-a[^"]*live-a"[^>]*aria-label="claude on build"/);
+    assert.match(sky.svg,/class="station-a dormant-a"/);
+    assert.match(sky.svg,/class="bead-a"[^>]*aria-label="Running: App icon"/);
+    assert.ok(sky.hits.some(h=>h.kind==='thread'&&h.item.id===9));
+    assert.equal(agentSky(m,now,{width:900}).sig,sky.sig);
+    assert.ok(sky.H>sky.W*.4);
+    assert.ok(agentSky(m,now,{width:380}).H>380);
 });

@@ -676,7 +676,12 @@ int main(int argc, char* argv[])
             return Deny();
         }
 
-        const bool bKeyInUrl = bPageRoute || bAssetRoute;
+        // Loom's Project Space posts replies to /jot/remind from its own origin, with the token the
+        // Jot page handed it. A header would need a CORS preflight, which crow answers itself before
+        // this handler runs, so that one POST may carry ?k= too. The token is never a cookie, so the
+        // open Access-Control-Allow-Origin on its answer gives a page nothing it did not already hold.
+        const bool bRemind = bNotifyRoute && req.url == "/jot/remind";
+        const bool bKeyInUrl = bPageRoute || bAssetRoute || (bRemind && req.url_params.get("k"));
         const char* szKey = bKeyInUrl ? req.url_params.get("k") : nullptr;
         const std::string sPresented = bKeyInUrl ? (szKey ? "Bearer " + std::string(szKey) : std::string())
                                                  : req.get_header_value("Authorization");
@@ -698,7 +703,12 @@ int main(int argc, char* argv[])
             return ServeGraphite();
 
         if (bNotifyRoute)
-            return HandleNotify(req, sNotifyDir, mtxNotify);
+        {
+            crow::response res = HandleNotify(req, sNotifyDir, mtxNotify);
+            if (bRemind)
+                res.set_header("Access-Control-Allow-Origin", "*");
+            return res;
+        }
 
         if (bClipRoute)
         {

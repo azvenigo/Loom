@@ -242,24 +242,43 @@ prints its own peak, which is what keeps the rows from being read against each o
 
 ### Project Space
 
-Open the **Agents** tab to see each device and the agents working on it. Select an agent
-to filter the stream, or select an event to see the local time, elapsed time and related jot.
-Device labels come from reports, the server hostname, the `home-inventory` jot or exact
-address notes in the access list.
+Open the **Agents** tab to see what your agents are doing. You sit at the centre. Each computer
+appears around you, with an icon that matches its role in the `home-inventory` jot or its name.
+That computer's agents are shown beneath it, each with its own mark. An active agent glows and
+has a spinning ring. An agent that is waiting on you pulses amber, and a dashed amber line runs
+from it to the centre. An idle agent is dimmed. Under each computer, a short line names the
+project and the work of each busy agent.
 
-**Waiting on you** collects triage questions, messages tagged `notify` and reported device
-questions. Reply from Project Space or from **Waiting** on Loom's phone page at `/m`.
-Loom saves replies to the jot or the address returned by the question signal. The Jot
-mobile app continues to handle `notify` pushes and trigger the phone dispatcher when
-you reply there. **Preview** uses sample events. Sound starts off.
+Each conversation jot is a task. It is drawn as a thread from you through the machines it has
+passed, with a bead on the machine that holds it now. The thread animates while the task moves
+and turns red when the task is stuck. Tap a computer, an agent, a bead or the centre to open the
+details and reply. The clock icon shows the timeline and the event stream.
 
-**Tasks** shows one card per conversation jot: its stage (running, queued, your turn, passed
-on, done), who holds it, what you last asked, the latest agent message and the machines it
-went through. A task that is stuck also appears in Waiting on you: a reply saved in Loom only
-(those never start an agent), a reply the dispatcher never picked up, a run that failed or
-stopped reporting, or a linked `todo` that nothing has picked up. An agent started by the
-dispatcher passes a task to another machine by keeping the jot claimed and tagging it
-`handoff:<machine>`; the dispatcher then runs an agent there, at most three times per reply.
+Device labels come from reports, the server hostname, the `home-inventory` jot or exact address
+notes in the access list.
+
+**Waiting on you** collects triage questions, messages tagged `notify`, and questions that
+devices report. Tap the centre to see them. You can reply from the Agents tab or from
+**Waiting** on Loom's phone page at `/m`. Loom saves your reply to the jot, or to the address
+the question gave.
+
+The Jot mobile app still handles `notify` pushes, and a reply there starts the phone dispatcher.
+
+To start an agent with a reply typed in Loom, open Loom once from the Loom link on Jot's page.
+That link passes Jot's address and key in the URL fragment. Loom keeps them in the browser,
+never on the server, and posts your replies to Jot's `/jot/remind`. Without the key, a reply is
+saved in Loom only. **Preview** uses sample events. Sound starts off.
+
+A task can be stuck in several ways:
+
+- a reply saved in Loom only, which never starts an agent;
+- a reply the dispatcher never picked up;
+- a run that failed or stopped reporting;
+- a linked `todo` that nothing has picked up.
+
+An agent started by the dispatcher can pass a task to another machine. It keeps the jot claimed
+and tags it `handoff:<machine>`, and the dispatcher then runs an agent there, at most three
+times per reply.
 
 Loom knows about writes signed by an editor, MCP reads by connection address, triage and
 tasks reported by the reply dispatcher. Addresses can represent proxies or multiple

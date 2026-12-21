@@ -40,7 +40,7 @@ function agentHosts(inventory,origin,host,entries=[]){
   try{ip=new URL(origin).hostname;}catch{}
   const prefix=ip.match(/^(?!127\.)(\d+\.\d+\.\d+\.)\d+$/)?.[1];
   for(const row of inventory.split('\n')){
-    const m=row.match(/^\|\s*\**([\w.-]+)\**\s*\|\s*((?:\d+\.\d+\.\d+)?\.\d+)\s*\|/);
+    const m=row.match(/^\|\s*\**([\w.-]+(?: [\w.-]+)*)\**\s*\|\s*((?:\d+\.\d+\.\d+)?\.\d+)\b[^|]*\|/);
     if(!m)continue;
     if(!m[2].startsWith('.'))hosts.set(m[2],m[1]);
     else if(prefix)hosts.set(prefix+m[2].slice(1),m[1]);
@@ -80,7 +80,7 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     (a.serial||0)-(b.serial||0)||(a.seq||0)-(b.seq||0));
   const nodes=new Map(),tasks=new Map(),questions=new Map(),writers=new Map(),captions=new Map(),sent=new Map();
   const since=now-minutes*60000,rows=[],bands=[],transfers=new Map(),released=new Set();
-  const projects=new Map(),latest=new Map();
+  const projects=new Map(),latest=new Map(),fleet=new Map();
   const runKey=(key,task)=>JSON.stringify([key,task]);
   const node=e=>{
     if(!nodes.has(e.key))nodes.set(e.key,{key:e.key,agent:e.agent,device:e.device,rows:[],active:[],waiting:[],received:[],incoming:[]});
@@ -152,6 +152,8 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
       if(prev&&prev.key!==e.key){e.shared=prev;e.interval=e.t-prev.t;}
       writers.set(e.id,e);
     }
+    // Every agent ever seen, by its latest event: the sky shows quiet ones too, dimmed.
+    if(e.agent!=='You')fleet.set(e.key,e);
     if(e.t<since)continue;
     const n=node(e);
     if(k==='notify'){
@@ -216,7 +218,7 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     d.members.push(n);
     n.color=d.color;
   }
-  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,since,threads};
+  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,since,threads,fleet:[...fleet.values()]};
 }
 
 // One entry per conversation jot: who holds it now, the hops it took, and whether it is stuck.
@@ -338,135 +340,61 @@ function agentPreview(base,now,names=['studio','workstation','server']){
 }
 
 const agentIcons={
-  device:'<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/>',
-  map:'<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/>',
   bell:'<path d="M5 10a7 7 0 0114 0v4l2 4H3l2-4zM10 21h4"/>',
   feed:'<path d="M2 12h5l3-8 4 16 3-8h5"/>',
   time:'<path d="M3 4h18M3 9h7m4 0h4M6 14h10m-4 5h9"/>',
   pause:'<path d="M8 5v14M16 5v14" stroke-width="3"/>',play:'<path d="M6 4l13 8-13 8z"/>',
   mute:'<path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/>',
   sound:'<path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12"/>',
-  phone:'<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
-  ai0:'<path d="M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18"/>',
-  ai1:'<path d="M12 2v20M2 12h20M7 3l10 18M3 7l18 10M3 17L21 7M7 21L17 3"/>',
-  ai2:'<path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>',
-  ai3:'<path d="M3 13l9-10 9 10-9 8zM8 13l4-5 4 5-4 4z"/>'
+  eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  send:'<path d="M12 20V5m-6 6 6-6 6 6"/>',
+  check:'<path d="M4 12.5l5 5L20 6.5"/>',
+  open:'<path d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
+  close:'<path d="M6 6l12 12M18 6 6 18"/>'
 };
 function agentIcon(name){
   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">'+agentIcons[name]+'</svg>';
 }
 
-// Render only the visible endpoints. Measured ports let the links follow card widths,
-// zoom and wrapping. Motion is decorative, every event is also available in the stream.
-function agentMap(canvas,reduce){
-  const ctx=canvas.getContext('2d'),tau=Math.PI*2;
-  let w,h,ports=[],frame=0,last=0,phase=0,stopped=false,packets=[],frozen=false;
-  function resize(){
-    const scale=Math.min(2,window.devicePixelRatio||1);
-    w=canvas.clientWidth;h=canvas.clientHeight;
-    canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
-    ctx.setTransform(scale,0,0,scale,0,0);
-    const box=canvas.getBoundingClientRect();
-    ports=Array.from(canvas.parentNode.querySelectorAll('.worker-a'),b=>{
-      const r=b.getBoundingClientRect(),left=r.left<box.left+w/2;
-      return {x:(left?r.right:r.left)-box.left,y:r.top+r.height/2-box.top,left,
-        color:b.style.getPropertyValue('--c'),key:b.dataset.key,live:b.classList.contains('running-a')};
-    });
-    draw();
-  }
-  const observer=new ResizeObserver(resize);
-  observer.observe(canvas);
-  function line(color,width=1){ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke();}
-  function dot(x,y,r,color){
-    ctx.beginPath();ctx.arc(x,y,r,0,tau);ctx.fillStyle=color;ctx.fill();
-  }
-  function draw(){
-    if(!w||!h)return;
-    const x=w/2,y=h/2,r=Math.min(w*(w<460 ? .102 : .115),h*.239,110);
-    ctx.clearRect(0,0,w,h);
-    const glow=ctx.createRadialGradient(x,y,r*.28,x,y,r*2.1);
-    glow.addColorStop(0,'#0a1530');glow.addColorStop(.32,'#2055ab50');glow.addColorStop(1,'#0b193700');
-    dot(x,y,r*2.1,glow);
-    ctx.save();ctx.translate(x,y);
-    for(const f of [1.17,1.37,1.68,2.05]){
-      ctx.beginPath();ctx.arc(0,0,r*f,0,tau);line('#5175ad28');
-    }
-    for(let j=0;j<96;j++){
-      const a=j*tau/96,major=j%8===0;
-      ctx.beginPath();ctx.moveTo(Math.cos(a)*r*1.2,Math.sin(a)*r*1.2);
-      const d=r*1.2+(major?6:2);
-      ctx.lineTo(Math.cos(a)*d,Math.sin(a)*d);line(major?'#78c9fa95':'#70adff55');
-    }
-    ctx.restore();
-    // Two mirrored cubic curves, joined at the memory hub for a directed handoff.
-    for(const p of ports){
-      const dx=x-p.x;
-      ctx.beginPath();ctx.moveTo(p.x,p.y);
-      ctx.bezierCurveTo(p.x+dx*.54,p.y,p.x+dx*.46,y,x,y);
-      line(p.color+'16',6);line(p.color+(p.live?'a8':'5a'),1.3);
-      dot(p.x,p.y,5,p.color+'48');dot(p.x,p.y,2.6,p.color);
-      const bits=packets.filter(q=>q.key===p.key);
-      if(p.live&&!reduce.matches)bits.push({u:(phase/4)%1});
-      for(const q of bits){
-        let u=q.u??((performance.now()-q.born)/1550);
-        if(u<0||u>1)continue;
-        if(q.reverse)u=1-u;
-        const a=1-u,px=p.x+dx*(3*a*a*u*.54+3*a*u*u*.46+u*u*u),py=p.y+(y-p.y)*u*u*(3-2*u);
-        ctx.shadowBlur=10;ctx.shadowColor=p.color;
-        dot(px,py,3,p.color);dot(px,py,1.6,'#fff');
-        if(q.text){
-          ctx.font='500 11px "Geist Mono",monospace';ctx.textAlign='center';
-          ctx.fillStyle=p.color;ctx.globalAlpha=Math.sin(u*Math.PI);
-          ctx.fillText(q.text.slice(0,16),p.x+dx*.29,p.y-16,Math.abs(dx)*.52);
-          ctx.globalAlpha=1;
-        }
-        ctx.shadowBlur=0;
-      }
-    }
-    // The woven core is drawn from concentric, phase-shifted closed curves.
-    ctx.save();ctx.translate(x,y);
-    dot(0,0,r*.61,'#0a1530');
-    ctx.globalCompositeOperation='lighter';
-    for(let j=0;j<42;j++){
-      const f=j/41;
-      ctx.beginPath();
-      for(let i=0;i<=120;i++){
-        const a=tau*i/120;
-        const d=r*(.72+.16*Math.sin(a*3+f*4+phase*.56)+.10*Math.cos(a*5-f*3-phase*.4)+.12*f);
-        const t=a+f*.51+phase*.12;
-        ctx.lineTo(Math.cos(t)*d,Math.sin(t)*d);
-      }
-      ctx.closePath();line('hsla('+(178+88*f)+',94%,61%,.28)',.85);
-    }
-    for(let i=0;i<340;i++){
-      const a=i*2.4+phase*(i%3-1)*.07,d=r*(.51+(i*67%101)/161);
-      dot(Math.cos(a)*d,Math.sin(a)*d,.4+i%4*.16,i%2?'#5ce4ff99':'#9e85ff99');
-    }
-    ctx.restore();
-  }
-  function tick(t){
-    if(stopped)return;
-    if(!document.hidden&&!frozen&&!reduce.matches&&t-last>40){
-      phase+=Math.min(t-last,100)*.001;last=t;
-      packets=packets.filter(q=>t-q.born<1600);
-      draw();
-    }
-    if(!reduce.matches&&!frozen)frame=requestAnimationFrame(tick);
-  }
-  function motion(){cancelAnimationFrame(frame);tick(performance.now());}
-  reduce.addEventListener('change',motion);motion();
-  return {resize,freeze(value){frozen=value;packets=[];motion();},
-    flash(e){
-      if(reduce.matches||frozen)return;
-      const born=performance.now();
-      const text=e.topic||e.to||agentVerbs[e.kind];
-      packets.push({key:e.key,born,text,reverse:e.kind==='read'});
-      if(e.targetKey)packets.push({key:e.targetKey,born:born+1250,reverse:true,text:e.kind==='notify'?'queued':e.kind==='handoff'?'handoff':'message'});
-      packets=packets.slice(-18);
-    },
-    close(){stopped=true;cancelAnimationFrame(frame);observer.disconnect();reduce.removeEventListener('change',motion);}
-  };
+// What each computer looks like, from its role in the home inventory or else its name.
+const agentGlyphs={
+  desktop:'<rect x="2.5" y="3.5" width="19" height="12.5" rx="1.8"/><path d="M9 20.5h6M12 16v4.5"/>',
+  laptop:'<path d="M4.5 5.5h15v10h-15zM2 18.5h20l-1.5 1.8h-17z"/>',
+  server:'<rect x="4" y="2.5" width="16" height="5.5" rx="1.2"/><rect x="4" y="9.25" width="16" height="5.5" rx="1.2"/>'+
+    '<rect x="4" y="16" width="16" height="5.5" rx="1.2"/><path d="M7 5.25h.01M7 12h.01M7 18.75h.01M11 5.25h6M11 12h6M11 18.75h6"/>',
+  nas:'<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8 6.5h8M8 10.5h8M12 17.5h.01"/>',
+  phone:'<rect x="6.5" y="2" width="11" height="20" rx="2.6"/><path d="M11 18.5h2"/>',
+  router:'<rect x="3" y="12" width="18" height="7" rx="1.6"/><path d="M7 12 5 4M17 12l2-8M7 15.5h.01M10.5 15.5h.01"/>',
+  node:'<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><circle cx="12" cy="12" r="3"/>'
+};
+function agentKind(name,role=''){
+  const first=role.split(/\.\s/)[0],test=s=>
+    /phone|mobile|android/.test(s)?'phone':/laptop|notebook|macbook|surface/.test(s)?'laptop':
+    /\bnas\b|synology|qnap/.test(s)?'nas':/router|switch|gateway|firewall/.test(s)?'router':
+    /desktop|workstation|tower/.test(s)?'desktop':/server|linux|ubuntu|debian|apache|nginx|loom host/.test(s)?'server':'';
+  return test((first+' '+name).toLowerCase())||test(role.toLowerCase())||(/^[\d.:a-f]+$/i.test(name)?'node':'desktop');
 }
+function agentKinds(inventory){
+  const kinds=new Map();
+  for(const row of inventory.split('\n')){
+    const m=row.match(/^\|\s*\**([\w.-]+(?: [\w.-]+)*)\**\s*\|[^|]*\|([^|]*)\|/);
+    if(m)kinds.set(m[1].toLowerCase(),agentKind(m[1],m[2].trim()));
+  }
+  return kinds;
+}
+// Who an agent is: a mark and a colour per family, the same on every computer.
+const agentMarks={
+  spark:['#ff9a6c','<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>'],
+  code:['#7fb4ff','<path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5"/>'],
+  weave:['#57e3ff','<path d="M3 12c3-6 6-6 9 0s6 6 9 0M3 12c3 6 6 6 9 0s6-6 9 0"/>'],
+  route:['#c49cff','<path d="M4 12h7l4-6h5M11 12l4 6h5"/>']
+};
+function agentMark(agent){
+  const a=agent.toLowerCase();
+  return /claude/.test(a)?'spark':/codex|gpt|copilot/.test(a)?'code':/^loom|triage/.test(a)?'weave':/dispatch/.test(a)?'route':'';
+}
+const agentStageColors={running:'#58f2c8',queued:'#6adfff',handoff:'#b99bff',yours:'#ffc575',read:'#ffc575',
+  passed:'#b99bff',saved:'#ff6b81',stalled:'#ff6b81',failed:'#ff6b81',done:'#7d8aa6'};
 
 // Saving an answer in Loom never forges a phone dispatch request. The authenticated
 // Jot action queue remains the sole source of automatic runs.
@@ -489,6 +417,31 @@ async function saveAgentReply(e,text,request){
   return request('/jots/'+e.id+'?expect_updated='+e.revision,{method:'PATCH',headers,body:JSON.stringify(body)});
 }
 
+// Jot's link to Loom carries Jot's address and key in the fragment, which never reaches a server.
+// Kept in this browser, they let a reply to a phone message go through Jot, exactly as if typed
+// there, so the dispatcher can start an agent on it. Without them a reply is saved in Loom only.
+function agentJotKey(){
+  try{
+    if(typeof location!=='undefined'&&/[#&]k=/.test(location.hash)){
+      const p=new URLSearchParams(location.hash.slice(1)),url=new URL(p.get('jot')||'');
+      if(/^https?:$/.test(url.protocol)&&p.get('k'))localStorage.setItem('loom-jot',JSON.stringify({url:url.origin,k:p.get('k')}));
+      p.delete('jot');p.delete('k');
+      const rest=p.toString().replace(/=(&|$)/g,'$1');
+      history.replaceState(null,'',location.pathname+location.search+(rest?'#'+rest:''));
+    }
+    return JSON.parse(localStorage.getItem('loom-jot')||'null');
+  }catch{return null;}
+}
+agentJotKey();
+async function sendAgentReply(e,text,request,jot=agentJotKey(),post=fetch){
+  if(!jot||e.kind!=='notify'||!e.jot)return saveAgentReply(e,text,request).then(()=>'saved');
+  // A simple POST, so no preflight: jot reads the key from ?k= on this route.
+  const r=await post(jot.url+'/jot/remind?k='+encodeURIComponent(jot.k),{method:'POST',cache:'no-store',
+    headers:{'Content-Type':'text/plain'},body:JSON.stringify({id:Number(e.id),action:'reply',text,revision:e.revision})});
+  if(!r.ok)throw Error(r.status===404?'Jot did not accept the key. Open Loom from Jot again.':'Jot answered '+r.status);
+  return 'sent';
+}
+
 // "Got it": notify becomes notify:seen, the same as dismissing on the phone. Nothing else changes.
 async function dismissAgentMessage(e,request){
   const j=await request('/jots/'+e.id);
@@ -498,77 +451,177 @@ async function dismissAgentMessage(e,request){
     headers:{'Content-Type':'application/json'},body:JSON.stringify({tags,editor:'user'})});
 }
 
+// The sky: you at the centre, each computer around you with its agents docked to it, and every
+// live task a thread from you through the machines it passed, with a bead where it is now.
+function agentSky(model,now,{width,kinds=new Map(),order=new Map(),esc=s=>s}){
+  const day=86400000,phone=width<560,W=width;
+  const H=phone?Math.round(Math.max(W*1.5,540)):Math.round(Math.min(Math.max(W*.54,480),720));
+  // Each computer is a dock: task beads crown it, its agents sit in a row beneath, then its name
+  // and what the busy ones are on. The ellipse leaves room above and below for both.
+  const ry=(H-(phone?150:170))/2,cy=(phone?52:58)+ry,cx=W/2,rx=W/2-(phone?78:170),R=phone?32:40;
+  const stations=new Map(),hits=[];
+  const station=name=>{
+    const key=name.toLowerCase();
+    if(!stations.has(key))stations.set(key,{name,key,agents:[],kind:kinds.get(key)||agentKind(name),
+      color:agentColor(key),t:0});
+    return stations.get(key);
+  };
+  for(const f of model.fleet){
+    if(f.device==='Jot mobile'||now-f.t>14*day)continue;
+    const n=model.nodes.get(f.key),run=n?.active.at(-1),waits=n?.waiting||[],age=now-f.t;
+    const s=station(f.device);
+    s.t=Math.max(s.t,f.t);
+    s.agents.push({key:f.key,agent:f.agent,device:f.device,mark:agentMark(f.agent),t:f.t,run,waits,
+      doing:run||f,live:!!run||age<180000&&!['finish','fail','seen'].includes(f.kind),warm:age<1800000});
+  }
+  const threads=model.threads.filter(th=>th.open||now-th.t<day).slice(0,8);
+  for(const th of threads)for(const h of th.trail)if(!['You','Todo'].includes(h.who))station(h.who).t||=th.t;
+  // Keep each computer where it was: a newcomer takes the next place, the quietest drop off first.
+  const list=[...stations.values()].sort((a,b)=>b.t-a.t).slice(0,phone?6:8);
+  for(const s of list)if(!order.has(s.key))order.set(s.key,order.size);
+  list.sort((a,b)=>order.get(a.key)-order.get(b.key));
+  const N=list.length,start=phone?-Math.PI/2:-Math.PI/2+Math.PI/Math.max(N,1),row=phone?42:46;
+  list.forEach((s,i)=>{
+    const a=start+i*2*Math.PI/Math.max(N,1);
+    s.x=cx+Math.cos(a)*rx;s.y=cy+Math.sin(a)*ry;
+    s.agents.sort((p,q)=>q.live-p.live||q.waits.length-p.waits.length||q.t-p.t);
+    s.shown=s.agents.slice(0,phone?4:5);
+    const m=s.shown.length;
+    s.shown.forEach((g,j)=>{g.x=s.x+(j-(m-1)/2)*30;g.y=s.y+row;});
+    s.live=s.agents.some(g=>g.live);s.wait=s.agents.some(g=>g.waits.length);s.warm=s.agents.some(g=>g.warm);
+  });
+  const at=new Map(list.map(s=>[s.key,s]));
+  const me={x:cx,y:cy,you:true},point=who=>who==='You'?me:at.get((who||'').toLowerCase());
+  const hit=(kind,item)=>{hits.push({kind,item});return hits.length-1;};
+  const trim=(s,n)=>(s||'').length>n?s.slice(0,n-1).trimEnd()+'…':s||'';
+  const f1=v=>v.toFixed(1);
+  let defs='',threadsSvg='',beads='',calls='',stationsSvg='';
+  // Threads, woven through the hops. Parallel threads bow apart so each stays its own line.
+  const holders=new Map();
+  threads.forEach((th,i)=>{
+    const pts=[];
+    for(const h of th.trail){const p=point(h.who);if(p&&pts.at(-1)!==p)pts.push(p);}
+    const holder=th.holder&&th.holder!=='todo'&&point(th.holder)||pts.at(-1);
+    if(!holder)return;
+    const color=agentStageColors[th.stage]||'#9aa9c4';
+    if(pts.length>1){
+      let d='M'+f1(pts[0].x)+' '+f1(pts[0].y);
+      for(let k=1;k<pts.length;k++){
+        const p=pts[k-1],q=pts[k],mx=(p.x+q.x)/2,my=(p.y+q.y)/2,dx=q.x-p.x,dy=q.y-p.y,len=Math.hypot(dx,dy)||1;
+        const bow=(i%2?1:-1)*(16+i*8),pull=p.you||q.you?0:.4;
+        d+=' Q'+f1(mx+(cx-mx)*pull-dy/len*bow)+' '+f1(my+(cy-my)*pull+dx/len*bow)+' '+f1(q.x)+' '+f1(q.y);
+      }
+      const moving=['running','queued','handoff'].includes(th.stage);
+      threadsSvg+=`<path class="thread-a${th.open?'':' faded-a'}" d="${d}" stroke="${color}"/>`+
+        (moving?`<path class="flow-a" d="${d}" stroke="${color}"/>`:'');
+    }
+    // The bead: where the task is now, on the crown of whoever holds it.
+    const n=holders.get(holder)||0;holders.set(holder,n+1);
+    const a=-Math.PI/2+(n%2?1:-1)*Math.ceil(n/2)*(holder.you?.55:.62),dist=holder.you?R+19:phone?37:41;
+    const bx=holder.x+Math.cos(a)*dist,by=holder.y+Math.sin(a)*dist,right=bx>=holder.x;
+    const k=hit('thread',th),cls='bead-a'+(th.stuck?' stuck-a':'')+(th.open?'':' faded-a');
+    const label=th.open&&!phone&&!n?`<text class="bead-label-a" x="${f1(bx+(right?11:-11))}" y="${f1(by+4)}" style="text-anchor:${right?'start':'end'}">${esc(trim(th.title,24))}</text>`:'';
+    beads+=`<g class="${cls}" data-k="${k}" tabindex="0" role="button" aria-label="${esc(agentStages[th.stage]+': '+th.title)}">
+      <circle class="halo-a" cx="${f1(bx)}" cy="${f1(by)}" r="10" fill="${color}"/>
+      <circle class="core-a" cx="${f1(bx)}" cy="${f1(by)}" r="5" fill="${color}"/>${label}</g>`;
+  });
+  // A question to you is a thread from the agent that asked it to the centre.
+  const asking=model.inbox.filter(e=>!e.fyi);
+  for(const s of list)for(const g of s.shown)if(g.waits.length){
+    const mx=(g.x+cx)/2,my=(g.y+cy)/2;
+    calls+=`<path class="call-a" d="M${f1(g.x)} ${f1(g.y)} Q${f1(mx+(cy-my)*.2)} ${f1(my+(mx-cx)*.2)} ${cx} ${cy}"/>`;
+  }
+  list.forEach((s,i)=>{
+    defs+=`<radialGradient id="aura${i}-a"><stop offset="0" stop-color="${s.color}" stop-opacity=".5"/>`+
+      `<stop offset=".45" stop-color="${s.color}" stop-opacity=".14"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></radialGradient>`;
+    const state=s.wait?' wait-a':s.live?' live-a':s.warm?' warm-a':' dormant-a';
+    const k=hit('station',s);
+    let agents='';
+    for(const g of s.shown){
+      const gk=hit('agent',g),[c,path]=agentMarks[g.mark]||['#b9c6ff',''];
+      const st=(g.waits.length?' wait-a':'')+(g.live?' live-a':g.warm?' warm-a':' dormant-a');
+      agents+=`<g class="agent-a${st}" data-k="${gk}" tabindex="0" role="button" transform="translate(${f1(g.x)} ${f1(g.y)})"
+        style="--g:${c}" aria-label="${esc(g.agent+' on '+g.device)}">
+        <circle class="spin-a" r="14"/><circle class="disc-a" r="10.5"/>
+        ${path?`<g class="sign-a" transform="translate(-6.5 -6.5) scale(.54)">${path}</g>`:`<text class="letter-a" y="4">${esc(g.agent.slice(0,1).toUpperCase())}</text>`}</g>`;
+    }
+    // What the busy agents are on: one short line each, under the computer's name.
+    const base=s.shown.length?row+30:phone?42:48;
+    const lines=s.shown.filter(g=>g.live||g.waits.length).slice(0,2).map((g,j)=>{
+      const d=g.waits.length?g.waits[0]:g.doing;
+      const text=trim([d.project,d.summary||agentVerbs[d.kind]].filter(Boolean).join(' · '),phone?24:32);
+      return `<text class="doing-a" y="${base+16+j*15}" fill="${agentMarks[g.mark]?.[0]||'#b9c6ff'}">${esc(text)}</text>`;
+    }).join('');
+    stationsSvg+=`<g class="station-a${state}" style="--c:${s.color}">
+      <circle class="aura-a" cx="${f1(s.x)}" cy="${f1(s.y)}" r="${phone?62:76}" fill="url(#aura${i}-a)"/>
+      <g class="dock-a" data-k="${k}" tabindex="0" role="button" aria-label="${esc(s.name)}" transform="translate(${f1(s.x)} ${f1(s.y)})">
+        <circle class="base-a" r="${phone?23:27}"/><circle class="orbit-a" r="${phone?29:33}"/>
+        <g class="glyph-a" transform="translate(-13 -13) scale(1.08)">${agentGlyphs[s.kind]||agentGlyphs.desktop}</g>
+        <text class="name-a" y="${base}">${esc(s.name)}</text>${lines}
+      </g>${agents}</g>`;
+  });
+  // You: the woven core, ringed in amber while anything waits on you.
+  const waiting=asking.length,fyi=model.inbox.length-waiting;
+  let weave='';
+  for(let j=0;j<6;j++)weave+=`<ellipse rx="${(R*.78).toFixed(1)}" ry="${(R*.3).toFixed(1)}" transform="rotate(${j*30})"/>`;
+  let pips='';
+  for(let j=0;j<Math.min(fyi,6);j++){
+    const a=Math.PI/2+(j-(Math.min(fyi,6)-1)/2)*.32;
+    pips+=`<circle class="pip-a" cx="${(Math.cos(a)*(R+13)).toFixed(1)}" cy="${(Math.sin(a)*(R+13)).toFixed(1)}" r="2.6"/>`;
+  }
+  const youKey=hit('you',null);
+  const you=`<g class="you-a${waiting?' wait-a':''}" data-k="${youKey}" tabindex="0" role="button" transform="translate(${cx} ${cy})"
+      aria-label="${waiting?waiting+' waiting on you':'Nothing waiting on you'}">
+    <circle r="${R*2.3}" fill="url(#youglow-a)"/><circle class="ring-a" r="${R+8}"/>
+    <circle r="${R}" fill="url(#youcore-a)"/><g class="weave-a">${weave}</g>${pips}
+    ${waiting?`<text class="count-a" y="${R*.3}">${waiting}</text>`:`<text class="you-label-a" y="4">you</text>`}</g>`;
+  const empty=N?'':`<text class="hush-a" x="${cx}" y="${cy+R*2.6}">Quiet. Agents appear here as they work.</text>`;
+  const svg=`<defs>${defs}
+    <radialGradient id="youglow-a"><stop offset="0" stop-color="#7d5cff" stop-opacity=".5"/><stop offset=".5" stop-color="#2fb8ff" stop-opacity=".13"/><stop offset="1" stop-color="#2fb8ff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="youcore-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cff"/><stop offset=".55" stop-color="#3a6dff"/><stop offset="1" stop-color="#19d3ff"/></linearGradient>
+  </defs><g class="calls-a">${calls}</g><g class="threads-a">${threadsSvg}</g>${stationsSvg}${you}${beads}${empty}`;
+  const sig=JSON.stringify([W,list.map(s=>[s.key,s.kind,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.doing.project])]),
+    threads.map(th=>[th.id,th.stage,th.holder,th.trail.length,!!th.stuck,th.title,th.open]),model.inbox.map(e=>[e.id,e.fyi])]);
+  return {svg,W,H,hits,sig};
+}
+
 function viewAgents(target,inboxOnly=false){
   const root=el('section','ag'),find=s=>root.querySelector(s);
-  const pref=inboxOnly?{...agentPrefs,preview:false,sound:false}:agentPrefs;
+  const pref=inboxOnly?{...agentPrefs,preview:false,sound:false,history:false}:agentPrefs;
   const icon=agentIcon,esc=escHtml,base=Date.now();
   target.append(root);
   if(inboxOnly)root.classList.add('inbox-only-a');
   root.innerHTML=`
     <div class="bar-a row-a">
-      <h1>Project Space</h1><span class="mode-a" role="status">Connecting</span>
-      <span class="grow-a"></span><span class="clock-a mono-a"></span>
-      <button class="preview-a"></button><button class="audio-a"></button><button class="pause-a"></button>
+      <span class="mode-a" role="status">Connecting</span><span class="grow-a"></span>
+      <button class="icon-a preview-a"></button><button class="icon-a audio-a"></button>
+      <button class="icon-a pause-a"></button><button class="icon-a past-a" title="History" aria-label="History">${icon('time')}</button>
     </div>
     <div class="error-a" role="alert" hidden></div>
-    <div class="board-a">
-      <div class="box-a map-a">
-        <div class="row-a cap-a">${icon('map')}<h2 class="grow-a">Devices &amp; agents</h2><span class="metrics-a mono-a"></span></div>
-        <div class="space-a">
-          <canvas aria-hidden="true"></canvas><div class="hub-a">LOOM</div><div class="nodes-a"></div>
+    <div class="stage-a">
+      <svg class="sky-a" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Computers, agents and tasks"></svg>
+      <div class="sheet-a" role="dialog" hidden></div>
+      <div class="note-a" role="status"></div>
+    </div>
+    <div class="history-a" hidden>
+      <div class="detail-a box-a row-a" hidden></div>
+      <div class="board-a">
+        <div class="time-a box-a">
+          <div class="row-a cap-a">${icon('time')}<h2 class="grow-a">Timeline</h2><div class="ranges-a"></div></div>
+          <div class="lanes-a"></div>
         </div>
-        <div class="row-a foot-a">
-          <select aria-label="Filter by agent and device"></select>
-          <span class="grow-a"></span><span class="status-a mono-a"></span>
+        <div class="box-a stream-a">
+          <div class="row-a cap-a">${icon('feed')}<h2 class="grow-a">Events</h2><span class="count-a"></span></div>
+          <div class="scroll-a"></div>
         </div>
       </div>
-      <div class="box-a inbox-a">
-        <div class="row-a cap-a">${icon('bell')}<h2 class="grow-a">Waiting on you</h2><span class="count-a"></span></div>
-        <div class="reply-status-a" role="status"></div>
-        <div class="scroll-a"></div>
-      </div>
-    </div>
-    <div class="box-a tasks-a">
-      <div class="row-a cap-a">${icon('ai2')}<h2 class="grow-a">Tasks</h2><span class="count-a"></span></div>
-      <div class="list-a"></div>
-    </div>
-    <div class="detail-a box-a row-a" hidden></div>
-    <div class="board-a history-a">
-    <div class="time-a box-a">
-      <div class="row-a cap-a">${icon('time')}<h2 class="grow-a">Activity timeline</h2>
-        <div class="ranges-a"></div></div>
-      <div class="lanes-a"></div>
-    </div>
-    <div class="box-a stream-a">
-      <div class="row-a cap-a">${icon('feed')}<h2 class="grow-a">Event stream</h2><span class="count-a"></span></div>
-      <div class="scroll-a"></div>
-    </div>
-    </div>
-    <details class="hint-a"><summary>What Loom can see</summary>
-      <p>Each device groups its agents. Select a row to filter the stream. Tasks move on a reported
-      handoff. A message leaves the task with its owner. Device names come from reports, the server,
-      or a matching address in the home inventory or access list.
-      An MCP client is an unidentified reader. Several clients can share an address.
-      Running means a live triage process or a task that reported within 90 seconds.
-      A shared edit means two agents wrote the same jot. Only reported messages have a recipient.</p>
-      <p>Tasks follow each conversation jot: who holds it, the machines it passed through, and why it
-      is stuck. A stuck task also shows in Waiting on you. Agents pass a task to another machine by
-      tagging it handoff:&lt;machine&gt;; the dispatcher starts an agent there.</p>
-      <p>Waiting on you collects questions and Jot messages. A queued message may still be in transit.
-      Loom replies are saved for agents to read. Only replies sent through Jot trigger the phone dispatcher.</p>
-      <p>Time is local. Bars span reported runs, ticks mark events. Select a tick or row for details.
-      This view polls every 3 seconds and uses recent history, up to 100 triage runs and the latest
-      1,024 process signals including MCP reads. Restarting Loom clears those signals.
-      Use loom_signal for work outside Loom. Preview runs locally with sample data.</p>
-    </details>`;
-  const map=inboxOnly?null:agentMap(find('canvas'),matchMedia('(prefers-reduced-motion: reduce)'));
+    </div>`;
   let disposed=false,paused=false,loading=false,live=false,now=base,offset=0,selected='',model,chosen=null;
   let epoch=0,after=0,serial=0,raw=[],pending=[],runs=[],triage=0,historyEnabled=true,ctx,tries=0;
-  let hosts=new Map(),answers=[],threadJots=[],todos=[];
-  const deviceSlots=Array(4).fill(null);
-  const rowOrder=new Map();
-  const abort=new AbortController(),menu=find('select'),audio=find('.audio-a'),pause=find('.pause-a');
-  const preview=find('.preview-a'),mode=find('.mode-a'),error=find('.error-a');
+  let hosts=new Map(),kinds=new Map(),answers=[],threadJots=[],todos=[],hits=[],skySig='',sheet=null;
+  const order=new Map(),resolved=new Set();
+  const abort=new AbortController(),audio=find('.audio-a'),pause=find('.pause-a'),past=find('.past-a');
+  const preview=find('.preview-a'),mode=find('.mode-a'),error=find('.error-a'),sky=find('.sky-a'),pane=find('.sheet-a');
   function chime(question=false){
     if(!ctx||!pref.sound||document.hidden)return;
     const t=ctx.currentTime;
@@ -580,32 +633,34 @@ function viewAgents(target,inboxOnly=false){
       osc.start(t+dt);osc.stop(t+dt+.38);
     }
   }
+  function note(text){
+    const n=find('.note-a');n.textContent=text;n.classList.add('show-a');
+    clearTimeout(note.timer);note.timer=setTimeout(()=>n.classList.remove('show-a'),3200);
+  }
   function controls(){
-    mode.textContent=pref.preview?(paused?'Sample paused':'Sample data'):paused?'Paused':error.hidden?(live?'Live':'Connecting'):'Offline';
+    mode.textContent=pref.preview?(paused?'Sample paused':'Sample'):paused?'Paused':error.hidden?(live?'Live':'Connecting'):'Offline';
     mode.classList.toggle('warn-a',paused||pref.preview||!error.hidden);
-    preview.textContent=pref.preview?'Exit preview':'Preview';
-    preview.title='Try sample data without writing to Loom';
-    audio.innerHTML=icon(pref.sound?'sound':'mute')+(pref.sound?'Sound on':'Sound off');
-    audio.setAttribute('aria-pressed',pref.sound);
-    pause.innerHTML=icon(paused?'play':'pause')+(paused?'Resume':'Pause');
+    const set=(b,name,label,on)=>{b.innerHTML=icon(name);b.title=label;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',!!on);};
+    set(preview,'eye',pref.preview?'Leave sample':'Sample data',pref.preview);
+    set(audio,pref.sound?'sound':'mute',pref.sound?'Sound on':'Sound off',pref.sound);
+    set(pause,paused?'play':'pause',paused?'Resume':'Pause',paused);
+    past.setAttribute('aria-pressed',!!pref.history);
+    find('.history-a').hidden=!pref.history;
   }
   preview.onclick=()=>{pref.preview=!pref.preview;render();};
   audio.onclick=async()=>{
     if(pref.sound){pref.sound=false;controls();return;}
     try{ctx=ctx||new AudioContext();await ctx.resume();pref.sound=true;chime(true);}
-    catch(e){toast('Audio unavailable in this browser','bad');}
+    catch(e){note('Audio unavailable in this browser');}
     controls();
   };
-  pause.onclick=()=>{
-    paused=!paused;map.freeze(paused);controls();
-    if(!paused)poll();
-  };
+  pause.onclick=()=>{paused=!paused;controls();if(!paused)poll();};
+  past.onclick=()=>{pref.history=!pref.history;controls();paint();};
   function filter(key){
     selected=key;chosen=null;
     find('.stream-a .scroll-a').scrollTop=0;
     paint();
   }
-  menu.onchange=()=>filter(menu.value);
   for(const [n,s] of [[15,'15m'],[60,'1h'],[1440,'24h'],[10080,'7d']]){
     const b=el('button','',s);
     b.dataset.minutes=n;
@@ -619,12 +674,209 @@ function viewAgents(target,inboxOnly=false){
     return agentVerbs[e.kind];
   }
   const duration=e=>e.duration==null?'':(e.duration<1?'<1ms':agentDuration(e.duration))+(e.kind==='triage'||e.kind==='error'?' API':'');
-  function inspect(e,gap){
-    chosen={e,gap};
-    detail();
-    find('.detail-a').scrollIntoView({block:'nearest'});
-    map.flash(e);
+  const age=t=>{const s=el('span','age-a',agentAge(now,t));s.dataset.time=t;return s;};
+  async function openJotById(id){
+    try{const j=await api('/jots/'+id);if(!disposed)openJot(j);}
+    catch(err){note(err.message);}
   }
+  function iconButton(name,label,cls=''){
+    const b=el('button','icon-a '+cls);b.innerHTML=icon(name);b.title=label;b.setAttribute('aria-label',label);
+    return b;
+  }
+
+  // THE SHEET: details on demand, for whatever was tapped. Polls refresh it unless a draft is open.
+  function closeSheet(){sheet=null;pane.hidden=true;pane.replaceChildren();}
+  function head(markHtml,title,sub,color){
+    const top=el('div','row-a head-a');
+    const mark=el('span','badge-a');mark.innerHTML=markHtml;mark.style.setProperty('--g',color);
+    const text=el('div','grow-a');
+    text.append(el('b','cut-a',title));
+    if(sub)text.append(el('div','sub-a cut-a',sub));
+    const close=iconButton('close','Close');close.onclick=closeSheet;
+    top.append(mark,text,close);
+    return top;
+  }
+  const markSvg=(path,letter)=>path?'<svg viewBox="0 0 24 24">'+path+'</svg>':'<span>'+esc(letter)+'</span>';
+  function agentState(g){
+    if(g.waits.length)return ['wait','Waiting on you'];
+    if(g.run)return ['live','Working '+agentDuration(now-(g.run.started||g.run.t))];
+    if(g.live)return ['live','Active '+agentAge(now,g.t)];
+    return [g.warm?'warm':'dormant',(g.warm?'Seen ':'Idle since ')+agentAge(now,g.t)];
+  }
+  function message(e){
+    const box=el('article','msg-a'+(e.fyi?' fyi-a':'')+(e.kind==='stuck'?' stuck-a':''));
+    const key=e.kind==='stuck'?'s'+e.id+'-'+e.thread.stage:e.jot?'j'+e.id+'-'+e.revision:e.reply_name;
+    if(e.kind==='stuck'){
+      box.append(taskBody(e.thread,false));
+      const row=el('div','row-a acts-a');row.append(el('span','grow-a'));
+      if(!pref.preview){const o=iconButton('open','Open jot');o.onclick=()=>openJotById(e.id);row.append(o);}
+      box.append(row);
+      return box;
+    }
+    const top=el('div','row-a meta-a');
+    const title=e.jot?.summary||e.jot?.name||e.taskLabel||e.task||'';
+    top.append(el('span','grow-a cut-a',[e.agent,e.device,e.project||title].filter(Boolean).join(' · ')),age(e.t));
+    box.append(top,el('div','said-a',e.summary));
+    const form=el('form','row-a reply-a'),input=el('textarea');
+    input.rows=1;input.maxLength=1000;input.required=true;input.placeholder=e.fyi?'Reply anyway':'Reply';
+    input.setAttribute('aria-label','Reply to '+e.agent);
+    input.oninput=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,160)+'px';};
+    input.onkeydown=ev=>{if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))form.requestSubmit();};
+    const send=iconButton('send','Send','go-a');send.type='submit';
+    form.append(input,send);
+    if(e.kind==='notify'&&e.id){
+      const ok=iconButton('check','Got it',e.fyi?'go-a':'');ok.type='button';
+      ok.onclick=async()=>{
+        ok.disabled=true;
+        try{
+          if(!pref.preview)await dismissAgentMessage(e,api);
+          resolved.add(key);box.remove();note('Dismissed');tries=4;poll();
+        }catch(err){note(err.status===409?'This message changed. Look again.':err.message);ok.disabled=false;}
+      };
+      form.append(ok);
+    }
+    if(e.id&&!pref.preview){const o=iconButton('open','Open jot');o.type='button';o.onclick=()=>openJotById(e.id);form.append(o);}
+    box.append(form);
+    // Only a phone message, sent through Jot, can start an agent; say so where that is not the case.
+    const jot=agentJotKey();
+    if(!pref.preview&&e.kind==='notify'&&!jot)box.append(el('div','hint-a','Saved in Loom only · open Loom from Jot once to send replies to agents'));
+    form.onsubmit=async ev=>{
+      ev.preventDefault();
+      const text=input.value.trim();
+      if(!text||send.disabled)return;
+      send.disabled=true;input.readOnly=true;
+      try{
+        const how=pref.preview?'sample':await sendAgentReply(e,text,api);
+        resolved.add(key);box.remove();
+        note(how==='sent'?'Sent through Jot · an agent picks it up within a minute':how==='saved'?'Saved in Loom':'Sample only');
+        tries=4;poll();
+      }catch(err){
+        note(err.status===409?'This question changed. Look again before answering.':err.message);
+        send.disabled=false;input.readOnly=false;
+      }
+    };
+    return box;
+  }
+  function inboxFor(test){
+    return model.inbox.filter(e=>test(e)&&!resolved.has(e.kind==='stuck'?'s'+e.id+'-'+e.thread.stage:e.jot?'j'+e.id+'-'+e.revision:e.reply_name));
+  }
+  function renderSheet(){
+    if(!sheet)return;
+    const {kind,item}=sheet,body=document.createDocumentFragment();
+    if(kind==='you'){
+      const list=inboxFor(()=>true),need=list.filter(e=>!e.fyi).length;
+      body.append(head('<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>',
+        need?need+' waiting on you':'Nothing waiting on you',list.length>need?(list.length-need)+' FYI':'','#ffc575'));
+      for(const e of list)body.append(message(e));
+    }else if(kind==='station'){
+      const s=item;
+      body.append(head('<svg viewBox="0 0 24 24">'+(agentGlyphs[s.kind]||agentGlyphs.desktop)+'</svg>',s.name,
+        s.agents.length+' agent'+(s.agents.length===1?'':'s'),s.color));
+      for(const g of s.agents){
+        const [st,text]=agentState(g),row=el('button','who-a '+st+'-a');
+        const [c,path]=agentMarks[g.mark]||['#b9c6ff',''];
+        row.style.setProperty('--g',c);
+        row.innerHTML=`<span class="badge-a">${markSvg(path,g.agent.slice(0,1).toUpperCase())}</span>`;
+        const t=el('span','grow-a');t.append(el('b','cut-a',g.agent),el('span','sub-a cut-a',text+(g.live||g.waits.length?' · '+(g.doing.summary||''):'')));
+        row.append(t);
+        row.onclick=()=>{sheet={kind:'agent',item:g};renderSheet();};
+        body.append(row);
+      }
+    }else if(kind==='agent'){
+      const g=item,[c,path]=agentMarks[g.mark]||['#b9c6ff',''],[st,text]=agentState(g);
+      body.append(head(markSvg(path,g.agent.slice(0,1).toUpperCase()),g.agent,g.device,c));
+      const state=el('div','state-line-a '+st+'-a');state.append(el('i','dot-a'),el('span','',text));
+      body.append(state);
+      const d=g.doing;
+      if(d.summary||d.project){
+        const now_=el('div','doing-line-a');
+        if(d.project)now_.append(el('span','proj-a',d.project));
+        now_.append(document.createTextNode(d.summary||''));
+        body.append(now_);
+      }
+      for(const e of inboxFor(e=>e.key===g.key))body.append(message(e));
+      const rows=(model.nodes.get(g.key)?.rows||[]).slice(0,5);
+      if(rows.length){
+        const recent=el('div','recent-a');
+        for(const e of rows){
+          const r=el('div','row-a');
+          r.append(el('span','verb-a',agentVerbs[e.kind]||e.kind),el('span','grow-a cut-a',e.summary||''),age(e.t));
+          recent.append(r);
+        }
+        body.append(recent);
+      }
+    }else if(kind==='thread'){
+      const th=item;
+      body.append(head('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/></svg>',th.title,
+        agentStages[th.stage]+(th.holder&&!['You','todo'].includes(th.holder)?' · '+th.holder:''),agentStageColors[th.stage]));
+      body.append(taskBody(th,true,false));
+      const msg=inboxFor(e=>e.id===th.id&&e.kind!=='stuck');
+      for(const e of msg)body.append(message(e));
+      if(!pref.preview){const row=el('div','row-a acts-a'),o=iconButton('open','Open jot');o.onclick=()=>openJotById(th.id);
+        row.append(el('span','grow-a'),o);body.append(row);}
+    }
+    pane.replaceChildren(body);pane.hidden=false;
+  }
+  function refreshSheet(){
+    if(!sheet||pane.contains(document.activeElement)&&document.activeElement.tagName==='TEXTAREA')return;
+    if([...pane.querySelectorAll('textarea')].some(t=>t.value.trim()))return;
+    // Follow the same computer, agent or task into the new model.
+    const id=h=>h.kind==='you'?'':h.kind==='thread'?h.item.id:h.item.key;
+    const same=hits.find(h=>h.kind===sheet.kind&&id(h)===id(sheet));
+    if(same)sheet=same;
+    renderSheet();
+  }
+  function pick(target){
+    const g=target.closest('[data-k]');
+    if(!g){closeSheet();return;}
+    const h=hits[+g.dataset.k];
+    if(!h)return;
+    sheet=h;renderSheet();
+    if(pref.history&&h.kind==='agent')filter(h.item.key);
+  }
+  sky.onclick=ev=>pick(ev.target);
+  sky.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();pick(ev.target);}};
+  root.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&sheet)closeSheet();});
+
+  // Where a task is: its stage and holder, what the user last asked, the latest agent message,
+  // the hops so far, and why it is stuck.
+  function taskBody(th,withReason=true,withTop=true){
+    const body=document.createDocumentFragment();
+    if(withTop){
+      const top=el('div','row-a meta-a');
+      const who=th.holder&&!['You','todo'].includes(th.holder)?' · '+th.holder:'';
+      const stage=el('span','step-a');stage.style.color=agentStageColors[th.stage];stage.textContent=agentStages[th.stage]+who;
+      top.append(stage,el('b','grow-a cut-a',th.title),age(th.t));
+      body.append(top);
+    }
+    if(withReason&&th.stuck)body.append(el('div','reason-a',th.stuck));
+    else if(!withReason&&th.stuck)body.append(el('div','said-a',th.stuck));
+    if(th.asked)body.append(el('div','line-a cut-a','You: '+th.asked));
+    if(th.said)body.append(el('div','line-a cut-a',(th.from||'Agent')+': '+th.said));
+    if(th.child)body.append(el('div','line-a cut-a','Todo: '+(th.child.summary||th.child.name||th.child.id)));
+    const hops=th.trail.map(h=>h.who),shown=hops.slice(-6);
+    if(hops.length>1){
+      const trail=el('div','trail-a');
+      if(hops.length>6)trail.append(el('span','','…'));
+      shown.forEach((h,i)=>{if(i)trail.append(el('i',''));trail.append(el('span','',h));});
+      body.append(trail);
+    }
+    return body;
+  }
+
+  function drawSky(){
+    const width=Math.round(sky.clientWidth||root.clientWidth||800);
+    const out=agentSky(model,now,{width,kinds,order,esc});
+    hits=out.hits;
+    if(out.sig===skySig)return;
+    skySig=out.sig;
+    sky.setAttribute('viewBox','0 0 '+out.W+' '+out.H);
+    sky.style.height=out.H+'px';
+    sky.innerHTML=out.svg;
+  }
+  const watch=new ResizeObserver(()=>{if(model&&Math.round(sky.clientWidth)!==JSON.parse(skySig||'[0]')[0])drawSky();});
+  watch.observe(sky);
+
   function detail(){
     const d=find('.detail-a');
     d.hidden=!chosen;
@@ -642,88 +894,12 @@ function viewAgents(target,inboxOnly=false){
     if(e.project)parts.push('Project '+e.project);
     text.append(el('div','mono-a',parts.join('  ·  ')));
     d.replaceChildren(text);
-    if(e.id&&!pref.preview){
-      const open=el('button','','Open jot ↗');
-      open.onclick=async()=>{
-        try{const j=await api('/jots/'+e.id);if(!disposed)openJot(j);}
-        catch(err){toast(err.message,'bad');}
-      };
-      d.append(open);
-    }
-    const close=el('button','','Close');
+    if(e.id&&!pref.preview){const o=iconButton('open','Open jot');o.onclick=()=>openJotById(e.id);d.append(o);}
+    const close=iconButton('close','Close');
     close.onclick=()=>{chosen=null;detail();};
     d.append(close);
   }
-  function renderNodes(){
-    const {list,nodes,rows,devices}=model;
-    if(!nodes.has(selected))selected='';
-    // Keep the devices in place as work moves. A row is the port for its agent's messages.
-    const shown=devices.slice(0,4),picked=devices.find(d=>d.members.some(n=>n.key===selected));
-    if(picked&&!shown.includes(picked))shown[shown.length-1]=picked;
-    const displayed=new Map(shown.map(d=>[d.device.toLowerCase(),d]));
-    for(let i=0;i<deviceSlots.length;i++)if(!displayed.has(deviceSlots[i]))deviceSlots[i]=null;
-    for(const name of displayed.keys())if(!deviceSlots.includes(name))deviceSlots[deviceSlots.indexOf(null)]=name;
-    const box=find('.nodes-a'),sides=[[],[]];
-    const scrolls=new Map(Array.from(box.querySelectorAll('.node-a'),card=>[card.dataset.device,card.scrollTop]));
-    box.replaceChildren();
-    if(!shown.length)box.append(el('div','no-a',live?'No events in this window. Try a longer range or Preview.':'Listening for activity…'));
-    for(const [slot,name] of deviceSlots.entries()){
-      if(name===null)continue;
-      const d=displayed.get(name);
-      const card=el('section','node-a');
-      card.dataset.device=name;
-      card.style.setProperty('--c',d.color);
-      const title=el('div','row-a machine-a');
-      title.innerHTML=icon(d.device==='Jot mobile'?'phone':'device')+'<strong class="cut-a grow-a">'+esc(d.device)+'</strong>';
-      card.append(title);
-      const members=d.members.slice(0,3),pick=d.members.find(n=>n.key===selected);
-      if(pick&&!members.includes(pick))members[members.length-1]=pick;
-      for(const n of members)if(!rowOrder.has(n.key))rowOrder.set(n.key,rowOrder.size);
-      members.sort((a,b)=>rowOrder.get(a.key)-rowOrder.get(b.key));
-      if(members.length<d.members.length)title.append(el('span','mono-a','+'+(d.members.length-members.length)));
-      for(const n of members){
-        const liveRun=n.active.length>0,waiting=n.waiting.length>0;
-        const b=el('button','worker-a'+(liveRun?' running-a':''));
-        b.style.setProperty('--c',d.color);
-        b.dataset.key=n.key;
-        b.setAttribute('aria-pressed',selected===n.key);
-        const e=n.latest;
-        const state=liveRun?(waiting?'Running · '+n.waiting.length+' waiting':'Running'):
-          n.incoming.length?'Assigned':waiting?'Waiting':
-          n.received[0]===e?'Queued':e.kind==='handoff'?'Handed off':
-          e.kind==='fail'||e.kind==='error'?'Failed':'Last seen';
-        const age=e.started?agentDuration(now-e.started):agentAge(now,e.t);
-        b.innerHTML=`<span class="row-a worker-title-a"><i class="dot-a"></i>
-          <b class="grow-a cut-a">${esc(n.agent)}</b><span class="age-a" data-time="${e.started||e.t}" data-timer="${!!e.started}">${age}</span></span>`;
-        const work=[...n.active,...n.incoming];
-        if(!work.length)work.push(e);
-        const description=a=>a.kind==='handoff'&&!a.from?'Handed off → '+a.to_device:a.summary||agentVerbs[a.kind];
-        for(const a of work){
-          const item=el('span','task-a cut-a');
-          if(a.project)item.append(el('span','project-a',a.project+' / '));
-          item.append(document.createTextNode(description(a)));
-          b.append(item);
-        }
-        b.append(el('span','state-a',state));
-        b.title=[n.device,n.agent,state,...work.map(description)].join(' · ');
-        b.onclick=()=>filter(selected===n.key?'':n.key);
-        card.append(b);
-      }
-      sides[slot%2].push(card);
-    }
-    for(const [i,cards] of sides.entries()){
-      const side=el('div','stack-a '+(i?'right-a':'left-a'));
-      side.append(...cards);box.append(side);
-    }
-    const options=[new Option('All agents ('+list.length+')',''),...devices.flatMap(d=>
-      d.members.map(n=>new Option(d.device+' · '+n.agent,n.key)))];
-    if(menu.options.length!==options.length||options.some((o,i)=>menu.options[i].value!==o.value))menu.replaceChildren(...options);
-    menu.value=selected;
-    find('.metrics-a').textContent=list.filter(n=>n.active.length).length+' running  ·  '+devices.length+' device'+(devices.length===1?'':'s');
-    find('.status-a').textContent=devices.length>4?'Showing 4 of '+devices.length:rows.length+' events';
-    for(const card of box.querySelectorAll('.node-a'))card.scrollTop=scrolls.get(card.dataset.device)||0;
-    map.resize();
-  }
+  function inspect(e,gap){chosen={e,gap};detail();find('.detail-a').scrollIntoView({block:'nearest'});}
   function stream(rows){
     const section=find('.stream-a'),box=section.querySelector('.scroll-a');
     section.querySelector('.count-a').textContent=rows.length;
@@ -731,11 +907,11 @@ function viewAgents(target,inboxOnly=false){
     if(!rows.length)content.append(el('div','empty-a','No events in this window.'));
     rows.slice(0,150).forEach((e,i)=>{
       const b=el('button','event-a');
-      const age=agentAge(now,e.t),gap=rows[i+1]?e.t-rows[i+1].t:null;
+      const gap=rows[i+1]?e.t-rows[i+1].t:null;
       b.style.setProperty('--c',model.nodes.get(e.key)?.color);
       b.title=[e.agent,e.device,new Date(e.t).toLocaleString(),e.summary].join(' · ');
       b.innerHTML=`<span class="row-a"><i class="dot-a"></i><strong class="cut-a">${esc(e.agent)}</strong>
-        <span class="cut-a grow-a">${esc(label(e))}</span><span class="mono-a age-a" data-time="${e.t}">${age}</span></span>
+        <span class="cut-a grow-a">${esc(label(e))}</span><span class="mono-a age-a" data-time="${e.t}">${agentAge(now,e.t)}</span></span>
         <span class="summary-a cut-a">${esc([e.project,e.summary||'Jot '+e.id].filter(Boolean).join(' / '))}</span>`;
       const meta=el('span','mono-a row-a');
       meta.append(el('span','grow-a cut-a',agentTime(e.t)+' · '+e.device),
@@ -746,169 +922,6 @@ function viewAgents(target,inboxOnly=false){
     if(rows.length>150)content.append(el('div','empty-a','Showing the newest 150 events.'));
     box.replaceChildren(content);
   }
-
-  // Reconcile cards by thread and revision. Polls never replace a focused input or
-  // silently apply a draft written for an older question to a newer one.
-  function openButton(id,cls=''){
-    const open=el('button',cls,'Open jot ↗');
-    open.onclick=async ev=>{
-      ev.stopPropagation();
-      try{const j=await api('/jots/'+id);if(!disposed)openJot(j);}
-      catch(err){find('.reply-status-a').textContent=err.message;}
-    };
-    return open;
-  }
-  // Where a task is: its stage and holder, what the user last asked, the latest agent message,
-  // the hops so far, and why it is stuck.
-  function taskBody(th,withReason=true){
-    const body=document.createDocumentFragment(),top=el('div','row-a');
-    const who=th.holder&&!['You','todo'].includes(th.holder)?' · '+th.holder:'';
-    top.append(el('span','stage-a mono-a stage-'+th.stage+'-a',agentStages[th.stage]+who),
-      el('b','grow-a cut-a',th.title),el('span','mono-a age-a',agentAge(now,th.t)));
-    top.lastChild.dataset.time=th.t;
-    body.append(top);
-    if(withReason&&th.stuck)body.append(el('div','reason-a',th.stuck));
-    else if(!withReason)body.append(el('div','question-a',th.stuck));
-    if(th.asked)body.append(el('div','said-a cut-a','You: '+th.asked));
-    if(th.said)body.append(el('div','said-a cut-a',(th.from||'Agent')+': '+th.said));
-    if(th.child)body.append(el('div','said-a cut-a','Todo: '+(th.child.summary||th.child.name||th.child.id)));
-    const hops=th.trail.map(h=>h.who),shown=hops.slice(-6);
-    if(hops.length>1)body.append(el('div','trail-a mono-a',(hops.length>6?'… ':'')+shown.join(' → ')+
-      (hops.length>2?'  ·  '+(hops.length-1)+' hops':'')));
-    return body;
-  }
-  let taskSig='';
-  function tasks(){
-    const day=now-86400000,list=model.threads.filter(th=>th.open||th.t>day).slice(0,16);
-    const sig=JSON.stringify(list.map(th=>[th.id,th.stage,th.t,th.said,th.asked,th.trail.length,th.stuck]));
-    find('.tasks-a .count-a').textContent=list.filter(th=>th.open).length;
-    if(sig===taskSig)return;
-    taskSig=sig;
-    const content=document.createDocumentFragment();
-    if(!list.length)content.append(el('div','empty-a','No tasks yet. A reply from Jot starts one.'));
-    for(const th of list){
-      const card=el('article','task-a'+(th.stuck?' stuck-a':'')+(th.open?'':' closed-a'));
-      card.append(taskBody(th));
-      if(!pref.preview)card.append(openButton(th.id));
-      content.append(card);
-    }
-    find('.tasks-a .list-a').replaceChildren(content);
-  }
-  const cards=new Map(),resolved=new Set();
-  const cardKey=e=>e.kind==='stuck'?'s'+e.id+'-'+e.thread.stage:e.jot?'j'+e.id+'-'+e.revision:e.reply_name;
-  function waiting(){
-    const box=find('.inbox-a .scroll-a'),keep=new Set();
-    const status=find('.reply-status-a');
-    for(const e of model.inbox){
-      const key=cardKey(e);
-      if(resolved.has(key))continue;
-      keep.add(key);
-      if(cards.has(key))continue;
-      const item=el('article','request-a');
-      cards.set(key,item);
-      if(e.kind==='stuck'){
-        item.classList.add('stuck-a');
-        item.append(taskBody(e.thread,false));
-        const actions=el('div','row-a actions-a');
-        actions.append(openButton(e.id,'answer-a'));
-        item.append(actions);
-        continue;
-      }
-      const channel=e.kind==='notify'?'Jot mobile':e.kind==='ask'?'Loom':'Device';
-      const title=e.jot?.summary||e.jot?.name||e.taskLabel||e.task;
-      const heading=[e.project,title!==e.summary?title:''].filter(Boolean).join(' / ');
-      const top=el('div','row-a');
-      top.append(el('b','grow-a cut-a',heading||channel),el('span','mono-a age-a',agentAge(now,e.t)));
-      top.lastChild.dataset.time=e.t;
-      item.append(top,el('div','question-a',e.summary),el('div','mono-a',e.agent+' · '+e.device+(heading?' · '+channel:'')));
-      const actions=el('div','row-a actions-a'),start=el('button',e.fyi?'':'answer-a','Reply');
-      if(e.fyi)item.classList.add('fyi-a');
-      if(e.kind==='notify'&&e.id){
-        const ok=el('button',e.fyi?'answer-a':'','Got it');
-        ok.onclick=async()=>{
-          ok.disabled=true;
-          try{
-            if(!pref.preview)await dismissAgentMessage(e,api);
-            resolved.add(key);item.remove();cards.delete(key);
-            status.textContent=pref.preview?'Sample dismissed locally.':'Dismissed.';
-            waiting();tries=4;poll();
-          }catch(err){
-            status.textContent=err.status===409?'This message changed. Review the latest version.':err.message;
-            ok.disabled=false;
-          }
-        };
-        actions.append(ok);
-      }
-      actions.append(start);item.append(actions);
-      if(e.id&&!pref.preview){
-        const open=el('button','','Open jot ↗');
-        open.onclick=async()=>{
-          try{const j=await api('/jots/'+e.id);if(!disposed)openJot(j);}
-          catch(err){status.textContent=err.message;}
-        };
-        actions.append(open);
-      }
-      const form=el('form','composer-a'),input=el('textarea'),feedback=el('div','mono-a');
-      form.hidden=true;input.rows=3;input.maxLength=1000;input.required=true;
-      input.placeholder='Your answer';input.setAttribute('aria-label','Reply to '+e.agent+' on '+e.device);
-      const send=el('button','answer-a',pref.preview?'Try reply':e.kind==='ask'?'Send to triage':'Save reply');
-      send.type='submit';
-      const cancel=el('button','','Cancel');cancel.type='button';
-      start.onclick=()=>{actions.hidden=true;form.hidden=false;input.focus();};
-      cancel.onclick=()=>{form.hidden=true;actions.hidden=false;};
-      feedback.textContent=pref.preview?'Sample only. No message will be sent.':e.kind==='notify'?
-        'Saves to Loom. Reply in Jot to start an agent.':e.kind==='question'?'The agent can look up your answer in Loom.':'Returns this jot to triage.';
-      const controls=el('div','row-a');controls.append(send,cancel);
-      form.append(input,feedback,controls);item.append(form);
-      form.onsubmit=async ev=>{
-        ev.preventDefault();
-        const text=input.value.trim();
-        if(!text||send.disabled)return;
-        send.disabled=cancel.disabled=true;input.readOnly=true;
-        try{
-          if(!pref.preview)await saveAgentReply(e,text,api);
-          resolved.add(key);item.remove();cards.delete(key);
-          status.textContent=pref.preview?'Sample reply saved locally.':'Reply saved in Loom.';
-          waiting();tries=4;poll();
-        }catch(err){
-          feedback.textContent=err.status===409?'This question changed. Review the latest version before answering.':err.message;
-          send.disabled=cancel.disabled=false;input.readOnly=false;
-        }
-      };
-    }
-    for(const [key,item] of cards){
-      if(keep.has(key))continue;
-      const draft=item.querySelector('form');
-      if(draft&&!draft.hidden&&item.querySelector('textarea').value.trim()){
-        item.querySelector('.composer-a .mono-a').textContent='Changed elsewhere. Copy your draft or discard it.';
-        item.querySelector('.answer-a[type=submit]').disabled=true;
-        const discard=item.querySelector('button[type=button]');
-        discard.textContent='Discard';discard.onclick=()=>{item.remove();cards.delete(key);};
-        continue;
-      }
-      item.remove();cards.delete(key);
-    }
-    // Lay out in model order: what needs the user, then the FYI group. Touch the DOM only when the
-    // order changed, so an open draft keeps its focus.
-    const want=[];
-    let fyi=0,divider=box.querySelector('.fyi-head-a');
-    for(const e of model.inbox){
-      const item=cards.get(cardKey(e));
-      if(!item)continue;
-      if(e.fyi&&!fyi++){
-        divider=divider||el('div','fyi-head-a mono-a','FYI · nothing needed');
-        want.push(divider);
-      }
-      want.push(item);
-    }
-    for(const item of cards.values())if(!want.includes(item))want.push(item);
-    const need=keep.size-fyi;
-    if(!need)want.unshift(box.querySelector('.empty-a')||el('div','empty-a','Nothing waiting for you.'));
-    const have=[...box.children];
-    if(have.length!==want.length||have.some((c,i)=>c!==want[i]))box.replaceChildren(...want);
-    find('.inbox-a .count-a').textContent=need+(fyi?' + '+fyi+' FYI':'');
-  }
-
   function timeline(){
     const {list,since,bands}=model;
     const lanes=find('.lanes-a'),content=document.createDocumentFragment();
@@ -924,6 +937,7 @@ function viewAgents(target,inboxOnly=false){
       const lane=el('div','lane-a'),plot=el('div','plot-a'),b=el('button');
       lane.style.setProperty('--c',n.color);
       b.title=n.agent+' · '+n.device;
+      b.setAttribute('aria-pressed',selected===n.key);
       b.innerHTML=`<i class="dot-a" style="color:var(--c)"></i><span class="cut-a">${esc(n.agent)}<span class="device-a cut-a">${esc(n.device)}</span></span>`;
       b.onclick=()=>filter(n.key===selected?'':n.key);
       for(const band of bands){
@@ -951,21 +965,15 @@ function viewAgents(target,inboxOnly=false){
   }
   function paint(){
     if(disposed)return;
-    const focus=document.activeElement;
-    const active=focus.closest('.nodes-a,.scroll-a,.lanes-a');
-    const ref=active&&root.contains(active)?[active,focus.dataset.key,focus.title]:null;
     const all=raw.concat(runs);
     if(triage)all.push({at:triage,kind:'working',task:'triage',agent:'loom-triage',device:'Loom host',summary:'Processing jots'});
     model=agentModel(all,now,pref.minutes,pending,hosts,answers,threadJots,todos);
-    waiting();
-    tasks();
-    if(inboxOnly)return;
-    renderNodes();
+    drawSky();
+    refreshSheet();
+    if(!pref.history)return;
     stream(model.rows.filter(e=>!selected||selected===e.key||selected===e.targetKey||selected===e.shared?.key));
     timeline();
     if(!chosen)detail();
-    if(ref)Array.from(ref[0].querySelectorAll('button')).find(b=>ref[1]?b.dataset.key===ref[1]:b.title===ref[2])?.focus({preventScroll:true});
-    find('.clock-a').textContent=agentTime(now);
   }
   // Only the feed is polled continuously. Refresh open jots on writes and periodically
   // reconcile even without a history log. Never let a delayed poll overwrite another.
@@ -989,6 +997,7 @@ function viewAgents(target,inboxOnly=false){
           const inventory=await get('/jots/by-name/home-inventory').catch(()=>null);
           const entries=typeof aclNow==='undefined'?[]:aclNow.entries;
           hosts=agentHosts(inventory?.text||'',origin,data.host,entries);
+          kinds=agentKinds(inventory?.text||'');
           const names=[...new Set(hosts.values())];
           if(names.length>=3)pref.sampleDevices=[hosts.get('Loom host'),...names.filter(n=>n!==hosts.get('Loom host'))].slice(0,3);
         }
@@ -1018,14 +1027,8 @@ function viewAgents(target,inboxOnly=false){
       const first=!live;live=true;controls();
       paint();
       const arrivals=fresh.filter(e=>e.kind!=='pulse'&&now-e.at/1000<10000);
-      if(!first&&arrivals.length){
-        for(const rawEvent of arrivals.slice(0,5)){
-          const e=model.rows.find(r=>r.at===rawEvent.at&&r.kind===rawEvent.kind);
-          if(e)map?.flash(e);
-        }
-        chime(arrivals.some(e=>['notify','ask','question'].includes(e.kind)));
-      }
-      find('.hint-a summary').textContent=(historyEnabled?'':'History disabled · ')+'What Loom can see';
+      if(!first&&arrivals.length)chime(arrivals.some(e=>['notify','ask','question'].includes(e.kind)));
+      past.title=historyEnabled?'History':'History (Loom history is off)';
     }catch(e){
       if(disposed)return;
       error.hidden=false;error.textContent='Updates interrupted · '+e.message+' · retrying';
@@ -1036,14 +1039,13 @@ function viewAgents(target,inboxOnly=false){
   const clock=setInterval(()=>{
     if(disposed||paused||!live||document.hidden||!error.hidden)return;
     const t=Date.now()+offset;
-    find('.clock-a').textContent=agentTime(t);
     root.querySelectorAll('.age-a').forEach(a=>{
       a.textContent=a.dataset.timer==='true'?agentDuration(t-a.dataset.time):agentAge(t,+a.dataset.time);
     });
   },1000);
   document.addEventListener('visibilitychange',poll);
   stopAgents=()=>{
-    disposed=true;clearInterval(timer);clearInterval(clock);abort.abort();map?.close();
+    disposed=true;clearInterval(timer);clearInterval(clock);abort.abort();watch.disconnect();
     document.removeEventListener('visibilitychange',poll);
     if(ctx)ctx.close();
   };
