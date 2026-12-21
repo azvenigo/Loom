@@ -66,7 +66,7 @@ function agentEvent(raw,hosts=new Map()){
 
 // Process the whole retained window before applying the display range. A task can start
 // before the left edge, and a reply can land after a long wait.
-function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[]){
+function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJots=[],todos=[]){
   const replies=new Map(answers.map(j=>[j.name,j]));
   const answered=[];
   for(const q of raw){
@@ -191,6 +191,10 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[]){
   // FYI messages sit below what actually needs the user and don't make an agent read as waiting.
   inbox.sort((a,b)=>!!a.fyi-!!b.fyi||b.t-a.t);
   for(const e of inbox)if(!e.fyi)node(e).waiting.push(e);
+  // A stuck task needs the user even when no agent asked anything: say so up top.
+  const threads=agentThreads(events,threadJots,todos,now);
+  inbox.unshift(...threads.filter(th=>th.stuck&&!inbox.some(e=>e.id===th.id)).map(th=>
+    ({kind:'stuck',id:th.id,t:th.t,agent:'Loom',device:th.holder||'',thread:th,summary:th.stuck,taskLabel:th.title})));
   const list=[...nodes.values()];
   for(const n of list){
     n.latest=n.active.at(-1)||n.incoming[0]||n.waiting[0]||[n.rows[0],n.received[0]].filter(Boolean).sort((a,b)=>b.t-a.t)[0];
@@ -212,7 +216,75 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[]){
     d.members.push(n);
     n.color=d.color;
   }
-  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,since};
+  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,since,threads};
+}
+
+// One entry per conversation jot: who holds it now, the hops it took, and whether it is stuck.
+// The feed gives the history (replies, runs, messages); the jot's current tags win over it, and
+// an open todo that links back to the jot is work passed on to some other agent.
+const agentStages={running:'Running',queued:'Queued',handoff:'Handed off',yours:'Your turn',read:'Your turn',
+  passed:'Passed on',saved:'Not sent',stalled:'Stalled',failed:'Failed',done:'Done'};
+function agentThreads(events,jots=[],todos=[],now=Date.now()){
+  const byId=new Map(),info=new Map(jots.map(j=>[j.id,j]));
+  for(const e of events){
+    if(!e.id||!['notify','reply','homeReply','claim','seen','start','pulse','finish','fail','handoff'].includes(e.kind))continue;
+    if(!byId.has(e.id))byId.set(e.id,[]);
+    byId.get(e.id).push(e);
+  }
+  for(const j of jots)if(!byId.has(j.id))byId.set(j.id,[]);
+  const threads=[];
+  for(const [id,list] of byId){
+    const j=info.get(id),tags=j?.tags||[];
+    // Lone runs and claims are someone else's bookkeeping; a task has a message or a reply.
+    if(!j&&!list.some(e=>['notify','reply','homeReply'].includes(e.kind)))continue;
+    list.sort((a,b)=>a.t-b.t);
+    const trail=[];
+    const hop=(who,t)=>{if(who&&trail.at(-1)?.who!==who)trail.push({who,t});};
+    let stage='',holder='',asked='',said='',from='',t=j?.id/1000||0,pulse=0,title='',replyAt=0,ran=false;
+    for(const e of list){
+      t=Math.max(t,e.t);
+      const k=e.kind;
+      if(k==='reply'||k==='homeReply'){asked=e.summary||asked;stage=k==='reply'?'queued':'saved';holder='You';hop('You',e.t);replyAt=e.t;ran=false;}
+      else if(k==='claim'){title=e.summary||title;if(stage==='saved'||stage==='queued')stage='queued';}
+      else if(k==='start'||k==='pulse'){
+        pulse=e.t;
+        if(stage!=='running'||holder!==e.device){stage='running';holder=e.device;hop(e.device,e.t);}
+        ran=true;
+      }
+      else if(k==='finish'||k==='fail'){stage=k==='fail'?'failed':'done';holder=e.device;ran=true;}
+      else if(k==='handoff'){stage='handoff';holder=e.to_device||e.to||'';hop(holder,e.t);}
+      else if(k==='notify'){
+        // A restart forgets the run reports, so the message itself says who had the task.
+        if(!ran&&e.device&&e.device!=='Unknown device')hop(e.device,e.t);
+        said=e.summary||said;from=e.device;stage=agentFyi(said)?'done':'yours';holder='You';hop('You',e.t);ran=false;
+      }
+      else if(k==='seen'&&stage==='yours')stage='read';
+    }
+    const fyi=agentFyi(said);
+    if(j){
+      // Current tags are the truth; the feed only says how the task got there.
+      if(tags.includes('agent:working'))stage=now-pulse<180000?'running':'stalled';
+      else if(tags.includes('replied'))stage=tags.includes('reply:loom')?'saved':'queued';
+      else if(tags.includes('notify'))stage=fyi?'done':'yours';
+      else if(tags.includes('notify:seen'))stage=fyi?'done':'read';
+    }
+    if(stage==='running'&&now-pulse>180000)stage='stalled';
+    const child=todos.filter(c=>(c.links||[]).includes(id)&&(c.tags||[]).includes('todo')&&!c.tags.includes('status:done')&&c.id/1000>=replyAt)
+      .sort((a,b)=>b.id-a.id)[0];
+    if(child&&['yours','read','done'].includes(stage)){stage='passed';holder='todo';hop('Todo',child.id/1000);t=Math.max(t,child.id/1000);}
+    if(!stage)continue;
+    const age=now-t;
+    const stuck=stage==='saved'?'Your reply is saved in Loom only. Agents start from Jot replies, so send it from Jot.':
+      stage==='queued'&&age>6*3600000?'Never picked up. The dispatcher skips replies older than 6 hours; reply again from Jot.':
+      stage==='queued'&&age>600000?'Waiting '+agentDuration(age)+' for the dispatcher. It may be at its hourly cap or not running.':
+      stage==='stalled'?'The run on '+holder+' stopped reporting.':
+      stage==='failed'?'The run on '+holder+' failed.':
+      stage==='passed'&&age>1800000?'Left as a todo ('+(child.summary||child.name)+'). Nothing picks those up; reply in Jot to hand it on.':'';
+    threads.push({id,stage,holder,asked,said,from,t,trail,fyi,stuck,child:child||null,
+      title:j?.summary||j?.name||title||asked||'Jot '+id,open:stage!=='done'});
+  }
+  const order=['saved','stalled','failed','queued','passed','running','handoff','yours','read','done'];
+  return threads.sort((a,b)=>!!b.stuck-!!a.stuck||order.indexOf(a.stage)-order.indexOf(b.stage)||b.t-a.t);
 }
 
 // A local, explicitly selected scenario. Sample ids never reach openJot or the network.
@@ -255,7 +327,14 @@ function agentPreview(base,now,names=['studio','workstation','server']){
       add(i,k*18+10,'handoff','Packaging assets',{...work,to:agents[dest][0],to_device:agents[dest][1]});
     }
   }
-  return {raw,pending};
+  // A task that went from the phone to one machine, which filed a todo for another.
+  add(3,-2420,'reply','Make the app icon the chosen one',{id:5,seq:5});
+  add(3,-2410,'start','',{id:5,task:'icon'});
+  add(3,-2385,'finish','',{id:5,task:'icon'});
+  add(3,-2380,'notify','Icon cropped. The app builds on another machine, so I left a todo there.',{id:5,seq:6});
+  const threadJots=[{id:5,tags:['notify:seen'],summary:'App icon'}];
+  const todos=[{id:(base-2378000)*1000,tags:['todo','for:agent'],summary:'Install the new app icon',links:[5]}];
+  return {raw,pending,threadJots,todos};
 }
 
 const agentIcons={
@@ -449,6 +528,10 @@ function viewAgents(target,inboxOnly=false){
         <div class="scroll-a"></div>
       </div>
     </div>
+    <div class="box-a tasks-a">
+      <div class="row-a cap-a">${icon('ai2')}<h2 class="grow-a">Tasks</h2><span class="count-a"></span></div>
+      <div class="list-a"></div>
+    </div>
     <div class="detail-a box-a row-a" hidden></div>
     <div class="board-a history-a">
     <div class="time-a box-a">
@@ -468,6 +551,9 @@ function viewAgents(target,inboxOnly=false){
       An MCP client is an unidentified reader. Several clients can share an address.
       Running means a live triage process or a task that reported within 90 seconds.
       A shared edit means two agents wrote the same jot. Only reported messages have a recipient.</p>
+      <p>Tasks follow each conversation jot: who holds it, the machines it passed through, and why it
+      is stuck. A stuck task also shows in Waiting on you. Agents pass a task to another machine by
+      tagging it handoff:&lt;machine&gt;; the dispatcher starts an agent there.</p>
       <p>Waiting on you collects questions and Jot messages. A queued message may still be in transit.
       Loom replies are saved for agents to read. Only replies sent through Jot trigger the phone dispatcher.</p>
       <p>Time is local. Bars span reported runs, ticks mark events. Select a tick or row for details.
@@ -478,7 +564,7 @@ function viewAgents(target,inboxOnly=false){
   const map=inboxOnly?null:agentMap(find('canvas'),matchMedia('(prefers-reduced-motion: reduce)'));
   let disposed=false,paused=false,loading=false,live=false,now=base,offset=0,selected='',model,chosen=null;
   let epoch=0,after=0,serial=0,raw=[],pending=[],runs=[],triage=0,historyEnabled=true,ctx,tries=0;
-  let hosts=new Map(),answers=[];
+  let hosts=new Map(),answers=[],threadJots=[],todos=[];
   const deviceSlots=Array(4).fill(null);
   const rowOrder=new Map();
   const abort=new AbortController(),menu=find('select'),audio=find('.audio-a'),pause=find('.pause-a');
@@ -663,17 +749,71 @@ function viewAgents(target,inboxOnly=false){
 
   // Reconcile cards by thread and revision. Polls never replace a focused input or
   // silently apply a draft written for an older question to a newer one.
+  function openButton(id,cls=''){
+    const open=el('button',cls,'Open jot ↗');
+    open.onclick=async ev=>{
+      ev.stopPropagation();
+      try{const j=await api('/jots/'+id);if(!disposed)openJot(j);}
+      catch(err){find('.reply-status-a').textContent=err.message;}
+    };
+    return open;
+  }
+  // Where a task is: its stage and holder, what the user last asked, the latest agent message,
+  // the hops so far, and why it is stuck.
+  function taskBody(th,withReason=true){
+    const body=document.createDocumentFragment(),top=el('div','row-a');
+    const who=th.holder&&!['You','todo'].includes(th.holder)?' · '+th.holder:'';
+    top.append(el('span','stage-a mono-a stage-'+th.stage+'-a',agentStages[th.stage]+who),
+      el('b','grow-a cut-a',th.title),el('span','mono-a age-a',agentAge(now,th.t)));
+    top.lastChild.dataset.time=th.t;
+    body.append(top);
+    if(withReason&&th.stuck)body.append(el('div','reason-a',th.stuck));
+    else if(!withReason)body.append(el('div','question-a',th.stuck));
+    if(th.asked)body.append(el('div','said-a cut-a','You: '+th.asked));
+    if(th.said)body.append(el('div','said-a cut-a',(th.from||'Agent')+': '+th.said));
+    if(th.child)body.append(el('div','said-a cut-a','Todo: '+(th.child.summary||th.child.name||th.child.id)));
+    const hops=th.trail.map(h=>h.who),shown=hops.slice(-6);
+    if(hops.length>1)body.append(el('div','trail-a mono-a',(hops.length>6?'… ':'')+shown.join(' → ')+
+      (hops.length>2?'  ·  '+(hops.length-1)+' hops':'')));
+    return body;
+  }
+  let taskSig='';
+  function tasks(){
+    const day=now-86400000,list=model.threads.filter(th=>th.open||th.t>day).slice(0,16);
+    const sig=JSON.stringify(list.map(th=>[th.id,th.stage,th.t,th.said,th.asked,th.trail.length,th.stuck]));
+    find('.tasks-a .count-a').textContent=list.filter(th=>th.open).length;
+    if(sig===taskSig)return;
+    taskSig=sig;
+    const content=document.createDocumentFragment();
+    if(!list.length)content.append(el('div','empty-a','No tasks yet. A reply from Jot starts one.'));
+    for(const th of list){
+      const card=el('article','task-a'+(th.stuck?' stuck-a':'')+(th.open?'':' closed-a'));
+      card.append(taskBody(th));
+      if(!pref.preview)card.append(openButton(th.id));
+      content.append(card);
+    }
+    find('.tasks-a .list-a').replaceChildren(content);
+  }
   const cards=new Map(),resolved=new Set();
+  const cardKey=e=>e.kind==='stuck'?'s'+e.id+'-'+e.thread.stage:e.jot?'j'+e.id+'-'+e.revision:e.reply_name;
   function waiting(){
     const box=find('.inbox-a .scroll-a'),keep=new Set();
     const status=find('.reply-status-a');
     for(const e of model.inbox){
-      const key=e.jot?'j'+e.id+'-'+e.revision:e.reply_name;
+      const key=cardKey(e);
       if(resolved.has(key))continue;
       keep.add(key);
       if(cards.has(key))continue;
       const item=el('article','request-a');
       cards.set(key,item);
+      if(e.kind==='stuck'){
+        item.classList.add('stuck-a');
+        item.append(taskBody(e.thread,false));
+        const actions=el('div','row-a actions-a');
+        actions.append(openButton(e.id,'answer-a'));
+        item.append(actions);
+        continue;
+      }
       const channel=e.kind==='notify'?'Jot mobile':e.kind==='ask'?'Loom':'Device';
       const title=e.jot?.summary||e.jot?.name||e.taskLabel||e.task;
       const heading=[e.project,title!==e.summary?title:''].filter(Boolean).join(' / ');
@@ -738,7 +878,8 @@ function viewAgents(target,inboxOnly=false){
     }
     for(const [key,item] of cards){
       if(keep.has(key))continue;
-      if(!item.querySelector('form').hidden&&item.querySelector('textarea').value.trim()){
+      const draft=item.querySelector('form');
+      if(draft&&!draft.hidden&&item.querySelector('textarea').value.trim()){
         item.querySelector('.composer-a .mono-a').textContent='Changed elsewhere. Copy your draft or discard it.';
         item.querySelector('.answer-a[type=submit]').disabled=true;
         const discard=item.querySelector('button[type=button]');
@@ -752,7 +893,7 @@ function viewAgents(target,inboxOnly=false){
     const want=[];
     let fyi=0,divider=box.querySelector('.fyi-head-a');
     for(const e of model.inbox){
-      const item=cards.get(e.jot?'j'+e.id+'-'+e.revision:e.reply_name);
+      const item=cards.get(cardKey(e));
       if(!item)continue;
       if(e.fyi&&!fyi++){
         divider=divider||el('div','fyi-head-a mono-a','FYI · nothing needed');
@@ -815,8 +956,9 @@ function viewAgents(target,inboxOnly=false){
     const ref=active&&root.contains(active)?[active,focus.dataset.key,focus.title]:null;
     const all=raw.concat(runs);
     if(triage)all.push({at:triage,kind:'working',task:'triage',agent:'loom-triage',device:'Loom host',summary:'Processing jots'});
-    model=agentModel(all,now,pref.minutes,pending,hosts,answers);
+    model=agentModel(all,now,pref.minutes,pending,hosts,answers,threadJots,todos);
     waiting();
+    tasks();
     if(inboxOnly)return;
     renderNodes();
     stream(model.rows.filter(e=>!selected||selected===e.key||selected===e.targetKey||selected===e.shared?.key));
@@ -835,7 +977,7 @@ function viewAgents(target,inboxOnly=false){
       let fresh=[];
       if(pref.preview){
         now=Date.now();
-        ({raw,pending}=agentPreview(base,now,pref.sampleDevices));
+        ({raw,pending,threadJots,todos}=agentPreview(base,now,pref.sampleDevices));
         fresh=raw.filter(e=>e.at/1000>previous);
       }else{
         const opts={signal:abort.signal},get=path=>api(path,opts);
@@ -852,11 +994,16 @@ function viewAgents(target,inboxOnly=false){
         }
         const update=reset||++tries%5===0||data.events.some(e=>e.seq)||triage!==data.triage_start;
         if(update){
-          const [tr,replied,...sets]=await Promise.all([get('/triage/runs?limit=100'),get('/jots?brief=1&tag=agent:answer&limit=1024'),...['notify','tbd','status:needs-input']
+          // Tasks also need jots an agent holds or a reply waits on, and todos agents filed for others.
+          const [tr,replied,held,working,filed,...sets]=await Promise.all([get('/triage/runs?limit=100'),get('/jots?brief=1&tag=agent:answer&limit=1024'),
+            get('/jots?brief=1&limit=200&tag=replied'),get('/jots?brief=1&limit=200&tag=agent%3Aworking'),
+            get('/jots?brief=1&limit=200&tag=for%3Aagent&not_tag=status%3Adone'),...['notify','tbd','status:needs-input']
             .map(tag=>get('/jots?'+(tag==='notify'?'':'brief=1&')+'limit=200&tag='+encodeURIComponent(tag)))]);
           if(disposed||paused)return;
           answers=replied.jots;
           pending=Array.from(new Map(sets.flatMap(s=>s.jots).map(j=>[j.id,j])).values());
+          threadJots=Array.from(new Map(sets[0].jots.concat(held.jots,working.jots).map(j=>[j.id,j])).values());
+          todos=filed.jots;
           runs=tr.runs.map(r=>({at:r.at,agent:'loom-triage',device:'Loom host',kind:r.success?'triage':'error',
             duration_us:r.duration_ms?r.duration_ms*1000:null,summary:r.trigger||'Triage'}));
         }

@@ -253,6 +253,14 @@ Loom saves replies to the jot or the address returned by the question signal. Th
 mobile app continues to handle `notify` pushes and trigger the phone dispatcher when
 you reply there. **Preview** uses sample events. Sound starts off.
 
+**Tasks** shows one card per conversation jot: its stage (running, queued, your turn, passed
+on, done), who holds it, what you last asked, the latest agent message and the machines it
+went through. A task that is stuck also appears in Waiting on you: a reply saved in Loom only
+(those never start an agent), a reply the dispatcher never picked up, a run that failed or
+stopped reporting, or a linked `todo` that nothing has picked up. An agent started by the
+dispatcher passes a task to another machine by keeping the jot claimed and tagging it
+`handoff:<machine>`; the dispatcher then runs an agent there, at most three times per reply.
+
 Loom knows about writes signed by an editor, MCP reads by connection address, triage and
 tasks reported by the reply dispatcher. Addresses can represent proxies or multiple
 machines. A shared edit indicates different agents worked on one jot. The dashboard draws

@@ -161,3 +161,44 @@ test('Got it swaps notify for notify:seen with a conditional patch and touches n
     });
     assert.deepEqual(writes,[['/jots/10?expect_updated=11','PATCH',{tags:['todo','notify:seen'],editor:'user'}]]);
 });
+
+test('a task shows who holds it, the hops it took, and why it is stuck', () => {
+    const ev = [
+        event(4000,'reply',{id:9,seq:1,summary:'swap the icon'}),
+        event(3990,'start',{id:9,task:'r1',device:'gpu'}),
+        event(3900,'finish',{id:9,task:'r1',device:'gpu'}),
+        event(3890,'notify',{id:9,seq:2,agent:'claude',device:'gpu',summary:'Cropped. Left a todo for the build machine.'})
+    ];
+    const todo = {id:(now-3880*1000)*1000,tags:['todo','for:agent'],summary:'Install the icon',links:[9]};
+    let m = agentModel(ev,now,60,[],new Map(),[],[{id:9,tags:['notify:seen'],summary:'App icon'}],[todo]);
+    let th = m.threads.find(t=>t.id===9);
+    assert.equal(th.stage,'passed');
+    assert.equal(JSON.stringify(th.trail.map(h=>h.who)),'["You","gpu","You","Todo"]');
+    assert.match(th.stuck,/Nothing picks those up/);
+    assert.equal(m.inbox[0].kind,'stuck');
+
+    // A reply saved in Loom never reaches an agent: stuck, whatever the todo says.
+    ev.push(event(60,'homeReply',{id:9,seq:3,agent:'user',summary:'why not hand it on?'}));
+    m = agentModel(ev,now,60,[],new Map(),[],[{id:9,tags:['notify:seen','replied','reply:loom']}],[todo]);
+    th = m.threads.find(t=>t.id===9);
+    assert.equal(th.stage,'saved');
+    assert.equal(th.asked,'why not hand it on?');
+    assert.match(th.stuck,/saved in Loom only/);
+
+    // A live run is not stuck; a silent one is.
+    ev.push(event(30,'reply',{id:9,seq:4,summary:'go'}),event(20,'start',{id:9,task:'r2',device:'build'}));
+    m = agentModel(ev,now,60,[],new Map(),[],[{id:9,tags:['agent:working']}],[todo]);
+    th = m.threads.find(t=>t.id===9);
+    assert.equal(th.stage,'running');
+    assert.equal(th.holder,'build');
+    assert.equal(th.stuck,'');
+    assert.ok(!m.inbox.some(e=>e.kind==='stuck'));
+    m = agentModel(ev,now+600000,60,[],new Map(),[],[{id:9,tags:['agent:working']}],[todo]);
+    assert.equal(m.threads.find(t=>t.id===9).stage,'stalled');
+
+    // An FYI that was read closes the task.
+    const done = [event(100,'reply',{id:11,seq:9}),event(50,'notify',{id:11,seq:10,summary:'All set. Nothing needed.'})];
+    m = agentModel(done,now,60,[],new Map(),[],[{id:11,tags:['notify:seen']}],[]);
+    assert.equal(m.threads[0].stage,'done');
+    assert.equal(m.threads[0].open,false);
+});

@@ -146,6 +146,38 @@ class ClaimAndFinalize(unittest.TestCase):
         self.assertEqual(f.j, done)
 
 
+class Handoff(unittest.TestCase):
+    NAMES = ["here", "lab"]
+
+    def test_only_the_run_holding_the_jot_passes_it_on(self):
+        f = FakeLoom(jot("x", ["todo", jd.WORKING, "handoff:lab"]))
+        with mock.patch.object(jd.jn, "edit", f.edit):
+            self.assertEqual(jd.take_handoff("x", 7, "here", self.NAMES), "lab")
+        self.assertEqual(f.j["tags"], ["todo", jd.WORKING])
+        for tags in (["notify", "handoff:lab"], [jd.WORKING, "handoff:elsewhere"], [jd.WORKING, "handoff:here"]):
+            f = FakeLoom(jot("x", tags))
+            with mock.patch.object(jd.jn, "edit", f.edit):
+                self.assertIsNone(jd.take_handoff("x", 7, "here", self.NAMES))
+            self.assertFalse(any(t.startswith(jd.HANDOFF) for t in f.j["tags"]))
+
+    def test_dispatch_follows_handoffs_and_stops_a_loop(self):
+        f = FakeLoom(jot("q\n\nyou: build it", ["replied"]))
+        args = types.SimpleNamespace(loom="x", local_name="here", runners={"lab": "http://lab"}, gpu_runner=None)
+        hosts = []
+
+        def run_on(args, host, jid, extra, names):
+            hosts.append(host)
+            other = "lab" if host == "here" else "here"
+            f.j["tags"] = f.j["tags"] + ["handoff:" + other]    # the agent always passes it on
+            return 0, "run", host
+        with mock.patch.object(jd.jn, "edit", f.edit), mock.patch.object(jd, "get_jot", lambda *a: dict(f.j)), \
+                mock.patch.object(jd, "run_on", run_on):
+            jd.dispatch(args, 7)
+        self.assertEqual(hosts, ["here", "lab", "here", "lab"])
+        self.assertEqual(f.j["tags"], ["notify"])
+        self.assertIn("handed on 3 times", f.j["text"])
+
+
 class RunReports(unittest.TestCase):
     def test_local_lifecycle(self):
         args = types.SimpleNamespace(loom="http://example.invalid", local_name="desktop", timeout=60,

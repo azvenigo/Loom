@@ -6,7 +6,8 @@ agent:working) and runs Claude Code on it: on this machine, or through an agentr
 one when the reply names that machine (or a run:<name> tag does), or asks for GPU work and
 --gpu-runner is set. The agent writes its result into the jot and tags it notify, which sends it
 to the phone, where the user can reply again. If the agent ends without doing that, this does it,
-so a reply is never left hanging.
+so a reply is never left hanging. An agent that needs another machine tags the jot
+handoff:<machine> and keeps it claimed; this then runs an agent there (up to MAX_HANDOFFS times).
 
 Only replies made on the phone page start agents; a replied tag added by hand does not (use
 --dispatch for that). One agent at a time, at most --max-hourly per hour, each killed after
@@ -28,6 +29,8 @@ import agentrun  # noqa: E402
 import jotnotify as jn  # noqa: E402
 
 WORKING = "agent:working"
+HANDOFF = "handoff:"
+MAX_HANDOFFS = 3        # per reply, so two machines can't pass a jot back and forth for ever
 MAX_AGE = 6 * 3600      # a reply older than this is history, not a request (outlasts the hourly cap)
 MAX_HANDLED = 200
 GPU_RE = re.compile(r"\b(comfy\w*|gpu|cuda|sdxl|stable diffusion|render\w*|upscal\w*|"
@@ -46,6 +49,10 @@ question an agent asked). This machine is {host}.{extra}
 - The message is under 200 characters: the outcome, any URL, and what the user must do next, or
   "Nothing needed." No steps, logs, ids or hashes; put detail you want kept in a separate jot.
 - If you are blocked, finish the same way with your question instead of a result.
+- If the work has to happen on another of these machines: {machines}, hand it on rather than
+  filing a todo or asking the user to relay it. Finish the same way, but keep {working}, don't add
+  notify, and add the tag {handoff}<machine>; end the text with "agent ({host}): passing to
+  <machine>: <what it should do there>". The dispatcher then starts an agent there on this jot.
 """
 
 
@@ -92,6 +99,24 @@ def claim(loom, jid, allow_loom_reply=False):
     return bool(took)
 
 
+def take_handoff(loom, jid, host, names):
+    """The agent on host passed the jot on: still claimed, tagged handoff:<machine>. Returns that
+    machine and clears the tag, or None. A handoff tag on an unclaimed jot, to an unknown machine
+    or back to host is dropped: only the run that holds the jot can pass it on."""
+    to = []
+
+    def change(j):
+        tags = j.get("tags", [])
+        asked = [t[len(HANDOFF):] for t in tags if t.startswith(HANDOFF)]
+        if not asked:
+            return None
+        if WORKING in tags and asked[0] in names and asked[0] != host:
+            to.append(asked[0])
+        return {"tags": [t for t in tags if not t.startswith(HANDOFF)], "editor": "claude"}
+    jn.edit(loom, jid, change)
+    return to[0] if to else None
+
+
 def finalize(loom, jid, host, why):
     """If the agent left the jot claimed, report the failure on the phone."""
     def change(j):
@@ -100,7 +125,8 @@ def finalize(loom, jid, host, why):
             return None
         text = (j.get("text") or "").rstrip() + f"\n\nagent ({host}): stopped without reporting back ({why})."
         return {"text": text, "editor": "claude",
-                "tags": [t for t in tags if t not in (WORKING, jn.NOTE_SEEN, jn.NOTE_TAG)] + [jn.NOTE_TAG]}
+                "tags": [t for t in tags if t not in (WORKING, jn.NOTE_SEEN, jn.NOTE_TAG)
+                         and not t.startswith(HANDOFF)] + [jn.NOTE_TAG]}
     jn.edit(loom, jid, change)
 
 
@@ -185,21 +211,46 @@ def dispatch(args, jid, allow_loom_reply=False):
         took = claim(args.loom, jid, allow_loom_reply)
     if not took:
         return
-    log(f"jotdispatch: {jid} -> {host}")
-    extra = ""
+    names = [args.local_name] + list(args.runners)
+    extra, hops = "", 0
+    while True:
+        log(f"jotdispatch: {jid} -> {host}")
+        code, where, host = run_on(args, host, jid, extra, names)
+        log(f"jotdispatch: {jid} finished on {host}, exit {code}, {where}")
+        to = None
+        if code == 0:
+            try:
+                to = take_handoff(args.loom, jid, host, names)
+            except urllib.error.HTTPError:    # edited meanwhile: once more, on a fresh read
+                to = take_handoff(args.loom, jid, host, names)
+        if not to or hops >= MAX_HANDOFFS:
+            break
+        hops += 1
+        extra = (f"\nThe agent on {host} handed this jot to {to}: its last \"agent ({host}):\" line says "
+                 f"what to do here.")
+        host = to
+    why = "timed out" if code is None else f"exit {code}, log {where}"
+    if to:
+        why = f"handed on {hops} times; not passing it to {to}"
+    finalize(args.loom, jid, host, why)
+
+
+def run_on(args, host, jid, extra, names):
+    """One agent run on host, or here if its runner can't be reached: (exit, run, where it ran)."""
+    machines = ", ".join(names)
     if host != args.local_name:
         try:
             code, where = run_remote(args, host, jid, PROMPT.format(
-                id=jid, host=host, extra=extra, working=WORKING))
+                id=jid, host=host, extra=extra, working=WORKING, machines=machines, handoff=HANDOFF))
+            return code, where, host
         except (OSError, ValueError, KeyError) as e:
             log(f"jotdispatch: runner {host} failed ({e}); running here")
-            extra = (f"\nIt was meant for {host}, but that machine's runner could not be reached ({e}). "
-                     f"Do what can be done from here; if nothing can, say so.")
+            extra += (f"\nIt was meant for {host}, but that machine's runner could not be reached ({e}). "
+                      f"Do what can be done from here; if nothing can, say so.")
             host = args.local_name
-    if host == args.local_name:
-        code, where = run_local(args, jid, PROMPT.format(id=jid, host=host, extra=extra, working=WORKING))
-    log(f"jotdispatch: {jid} finished on {host}, exit {code}, {where}")
-    finalize(args.loom, jid, host, "timed out" if code is None else f"exit {code}, log {where}")
+    code, where = run_local(args, jid, PROMPT.format(
+        id=jid, host=host, extra=extra, working=WORKING, machines=machines, handoff=HANDOFF))
+    return code, where, host
 
 
 def tick(args, state, now):

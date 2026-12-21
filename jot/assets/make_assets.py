@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Alexander Zvenigorodsky. MIT License. See LICENSE.
 """Regenerate jot/CaptureAssets.h from the files beside this script.
 
-    icon-180.png   the Home Screen icon, spliced into the page as a data: URI. Rendered from icon.svg:
-                   inkscape icon.svg --export-type=png --export-filename=icon-180.png --export-width=180
+    icon-180.png   the Home Screen icon, spliced into the page as a data: URI. A 180px square crop of
+                   a raster render, without rounded corners (iOS rounds the icon itself).
     graphite.jpg   the Instrument studies' graphite scan (CC0, ambientCG), 1024px, untouched - its
                    faint blue cast is part of the look. Too big to inline in a page that is never
                    cached, so jot serves it as GET /jot/a/graphite.jpg and the phone caches it.
