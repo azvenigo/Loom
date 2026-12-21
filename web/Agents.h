@@ -488,10 +488,11 @@ function agentDescribe(h,now,inbox=[]){
     state:agentStages[item.stage]+where+' · '+agentStageHelp[item.stage]+' · '+agentAge(now,item.t),
     act:item.stuck?'Needs you: '+item.stuck:yours?'Needs you: open it to reply':idle,need:!!item.stuck||yours};
 }
-// The map key. Every mark, stage and line style drawn by agentSky has an entry here.
-const agentLegendStages=[[['running'],'Being worked on now'],[['queued'],'Your reply is waiting for an agent'],
-  [['handoff','passed'],'Passed to another agent'],[['yours','read'],'Waiting for your answer'],
-  [['saved','stalled','failed'],'Stuck: it needs you'],[['done'],'Finished']];
+// The map key. Every mark, stage and line style drawn by agentSky has an entry here. Only the symbol
+// shows until it is pointed at, so each text has to make sense alone.
+const agentLegendStages=[[['running'],'A task being worked on now'],[['queued'],'A task waiting for an agent to start'],
+  [['handoff','passed'],'A task passed to another agent'],[['yours','read'],'A task waiting for your answer'],
+  [['saved','stalled','failed'],'A stuck task: it needs you'],[['done'],'A finished task']];
 function agentLegend(){
   const svg=body=>'<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+body+'</svg>';
   const line=(color,extra='')=>svg('<path d="M1 12h22" stroke="'+color+'" '+extra+'/>');
@@ -501,8 +502,8 @@ function agentLegend(){
   return [
     ['Small icons: agents',[...marks,letter('A',agentRoles['']),letter('?',agentRole('Unnamed agent'))]],
     ['Big circles: computers',[[svg('<g stroke="#7eabff">'+agentGlyphs.desktop+'</g>'),'A computer or phone. Its color only tells it apart from the others'],
-      [ring('#58f2c8','stroke-dasharray="5 4"'),'Turning ring: active now'],[ring('#ffc575'),'Amber ring: waiting on you'],
-      [ring('#66739a','stroke-opacity=".4"'),'Dim: quiet for a while']]],
+      [ring('#58f2c8','stroke-dasharray="5 4"'),'Turning ring: something is active on this computer'],[ring('#ffc575'),'Amber ring: an agent here is waiting on you'],
+      [ring('#66739a','stroke-opacity=".4"'),'Dim: this computer has been quiet for a while']]],
     ['Dots: tasks',agentLegendStages.map(([stages,text])=>
       [svg('<circle cx="12" cy="12" r="6" fill="'+agentStageColors[stages[0]]+'" stroke="#fff" stroke-width="1.5"/>'),text])],
     ['Lines and the centre',[[line('#ffc575','stroke-dasharray="2 5"'),'Dotted amber: an agent asked you something'],
@@ -792,13 +793,15 @@ function viewAgents(target,inboxOnly=false){
       <button class="icon-a key-a" title="Map key" aria-label="Map key" data-help="Shows or hides what the icons, colors, lines and dots mean.">${icon('help')}</button>
     </div>
     <div class="info-a"><b class="cut-a"></b><span class="act-a"></span><span class="what-a"></span><span class="state-a"></span></div>
-    <div class="legend-a" hidden>${agentLegend().map(([title,rows])=>`<div><h3>${title}</h3>${rows.map(([mark,text])=>
-      `<div class="key-row-a">${mark}<span>${text}</span></div>`).join('')}</div>`).join('')}</div>
     <div class="error-a" role="alert" hidden></div>
+    <div class="view-a">
+    <div class="legend-a" role="group" aria-label="Map key" hidden>${agentLegend().map(([title,rows])=>`<div role="group" aria-label="${title}">${rows.map(([mark,text])=>
+      `<span class="key-item-a" tabindex="0" role="img" aria-label="${text}">${mark}</span>`).join('')}</div>`).join('')}</div>
     <div class="stage-a">
       <svg class="sky-a" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Computers, agents and tasks"></svg>
       <div class="sheet-a" role="dialog" hidden></div>
       <div class="note-a" role="status"></div>
+    </div>
     </div>
     <div class="history-a" hidden>
       <div class="detail-a box-a row-a" hidden></div>

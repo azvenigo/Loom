@@ -255,8 +255,8 @@ and turns red when the task is stuck.
 
 Point at anything on the map, and the panel above it says what the thing is, how it is doing and
 whether it needs you. On a phone, tap instead. Click or tap a computer, an agent, a line, a bead or
-the centre to open the details and reply. The **?** button shows the map key: what each icon, color,
-line and dot means. The clock icon shows the timeline and the event stream.
+the centre to open the details and reply. The **?** button shows the map key, a small card of symbols beside
+the map. Point at a symbol to see what it means. The clock icon shows the timeline and the event stream.
 
 Device labels come from reports, the server hostname, the `home-inventory` jot or exact address
 notes in the access list.

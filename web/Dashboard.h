@@ -2083,7 +2083,7 @@ R"HTML(
 
     <h3>Tabs</h3>
     <p><b>Agents</b> - Project Space shows agents on each device, project tasks, questions and handoffs.
-       Point at anything to see what it is; click it to open it. The <b>?</b> button shows the map key.
+       Point at anything to see what it is; click it to open it. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
        Click the centre to answer what is waiting on you. Sample data sends nothing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
        and drift warnings, all at a glance.<br>
