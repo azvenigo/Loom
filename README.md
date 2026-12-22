@@ -264,7 +264,12 @@ shows where it has been in the last three days.
 Drag to turn the map, or use the left and right arrow keys. **Projects**, the list beside the map, names every
 project with its color, icon and state, the ones that need you first. Point at one, and the map
 turns and closes in until all the stops of that project stand apart, while the rest dims. Click it to
-open the details. The button in the corner of the map resets the view.
+open the details.
+
+Scroll the mouse wheel to zoom in on whatever is under the pointer (`+` and `-` do the same from the
+keyboard). A click on empty space, or the button in the corner of the map, returns to the whole view. The
+map fills the room the window gives it. The **Synapse Light** and **Synapse Dark** themes give the rest of
+the dashboard the same look.
 
 A jot belongs to the project that its topical tags name. When it has several, the one its name or
 summary mentions wins. Work on a project shows when an agent writes to Loom or reports a run, so an
@@ -305,8 +310,7 @@ To start an agent with a reply typed in Loom, open Loom once from the Loom link 
 choose **Connect** under a reply box and paste the address you open Jot with. The link passes Jot's address and key in the URL fragment. Loom keeps them in the browser,
 never on the server, and posts your replies to Jot's `/jot/remind`. Without the key, **Send** asks for
 it and keeps what you typed; **Save without sending** stores the reply in Loom only. A saved reply can
-be sent later from its card or the jot, with **Send to an agent**. **Sample data** uses made-up events.
-Sound starts off.
+be sent later from its card or the jot, with **Send to an agent**.
 
 A task can be stuck in several ways:
 

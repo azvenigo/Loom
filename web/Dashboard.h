@@ -505,6 +505,55 @@ R"HTML(<!doctype html>
     linear-gradient(100deg,rgba(255,255,255,0) 18%,rgba(255,255,255,.10) 42%,rgba(255,255,255,0) 66%) padding-box,
     linear-gradient(180deg,#666b74,#52575f);
 }
+/* Synapse, light and dark (2026-12-22): the look of the Synapse map for the whole page. Violet into
+   cyan on the filled controls, magenta into violet on the one call to action, and mint, gold and rose
+   for the states, as on the map. The light one keeps the rail at night, so it borrows the dark tokens
+   there: that is what makes the two a pair, and what sets it apart from Twilight. Their gradient
+   grounds are the "synapse grounds" block near the end of the stylesheet. */
+:root[data-palette^="synapse"]{
+  --sans:"Geist",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --r:11px;
+}
+:root[data-palette="synapse"]{
+  --bg:#e9eefb; --panel:#ffffff; --sunk:#dfe6f8;
+  --ink:#0d1240; --body:#262e5c; --dim:#4a5583; --faint:#626d99;
+  --line:#c3cdec; --line-soft:#d8dff4;
+  --accent:#5a3fe0; --accent-ink:#4329bd; --accent-wash:#e6e2ff;
+  --warn:#935400; --warn-wash:#fdf1dc; --warn-line:#eac98f;
+  --bad:#c02450; --bad-wash:#fde8ee; --bad-line:#f2b5c6;
+  --good:#0a7560; --good-wash:#dff7f0; --good-line:#97dcca;
+  --mark:#ffe59a;
+  --accent2:#0a70b8; --good2:#0a6c8c; --warn2:#b0470f; --bad2:#a3218f;
+  --info:#1b67c4; --info-wash:#e0edfd; --info-line:#aecbf0;
+  --field-bg:#ffffff; --field-ink:#0d1240; --field-dim:#4a5583;
+  --hi-a:#6a3dff; --hi-b:#0b9ac8;
+  --cta-a:#b3208a; --cta-b:#5a3fe0; --cta-edge:#5a3fe0; --cta-ang:100deg;
+  --tag-bg:#dff1fb; --tag-ink:#0b5a8e; --eyebrow-ink:#5a3fe0;
+  --todo-top:#d9d3ff; --todo-bot:#c9ebf8;
+  --todo-edge:#b0b6ee; --todo-bar:#5a3fe0; --todo-glow:#5a3fe0;
+  --sh:22 24 84; --sh-k:1.1;
+}
+:root[data-palette="synapse-dark"],:root[data-palette="synapse"] #side{
+  --bg:#070b1c; --panel:#121739; --sunk:#0c102b;
+  --ink:#f2f6ff; --body:#cdd8f0; --dim:#9daed2; --faint:#7e8dba;
+  --line:#2f3b70; --line-soft:#222c58;
+  --accent:#a78bff; --accent-ink:#c4b3ff; --accent-wash:#272065;
+  --warn:#ffc575; --warn-wash:#33264a; --warn-line:#63506f;
+  --bad:#ff8da0; --bad-wash:#3a1a42; --bad-line:#6b3260;
+  --good:#58f2c8; --good-wash:#0d3444; --good-line:#1e5f66;
+  --mark:#4a3a86;
+  --accent2:#62d0ff; --good2:#8ff0ff; --warn2:#ffdba6; --bad2:#ff9ad8;
+  --info:#7cc0ff; --info-wash:#13285a; --info-line:#2b4a8a;
+  --field-bg:#d9e0f7; --field-ink:#0d1240; --field-dim:#4a5583;
+  --hi-a:#8b5cff; --hi-b:#19b3ff;
+  --cta-a:#ff8fd2; --cta-b:#a78bff; --cta-edge:#a78bff; --cta-ang:100deg;
+  --tag-bg:#1b2a5e; --tag-ink:#a5defc; --eyebrow-ink:#8fdcff;
+  --todo-top:#2a2078; --todo-bot:#0c2f56;
+  --todo-edge:#3d4a8c; --todo-bar:#8b5cff; --todo-glow:#6f6bff;
+  --sh:1 3 14; --sh-k:3.2; --rim:170 200 255; --rim-a:.13;
+  --panel-2:#171d45; --panel-3:#1b224f; --panel-4:#202859; --faint-up:var(--dim);
+}
 *{box-sizing:border-box}
 /* THE SHELL IS A SIDEBAR + A COLUMN. #shell owns the viewport as a flex ROW: a fixed-width rail
    on the left, and everything else in a column beside it. Inside that column the topbar is a
@@ -1199,7 +1248,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
    no bar at all. The numbers and captions stay in ink; a swatch beside them carries the identity. */
 :root{--act-you:#5b4ce6;--act-agent:#0f9d8e}
 :root[data-palette="twilight-dark"],:root[data-palette="nord-dark"],:root[data-palette="aurora"],
-:root[data-palette="storm"],:root[data-palette^="obsidian"]{--act-you:#8f74ee;--act-agent:#28a896}
+:root[data-palette="storm"],:root[data-palette="synapse-dark"],:root[data-palette^="obsidian"]{--act-you:#8f74ee;--act-agent:#28a896}
 .ov-act{position:relative;overflow:hidden;margin-bottom:20px}
 /* The pop: the palette's own highlight gradient as a rule across the top, where it carries no data
    and so cannot be mistaken for the you/agent pair. */
@@ -1767,6 +1816,20 @@ label u{text-decoration:none;color:var(--accent-ink);text-transform:none;letter-
 #toast .undo{flex:none;font:inherit;font-weight:700;text-decoration:underline;background:none;
   border:0;padding:0;cursor:pointer;color:inherit}
 
+/* ---- synapse grounds ----
+   Resting cards go through :where(), at the specificity of the plain rule, so hover, selected,
+   overdue and done keep their own surfaces. */
+:root[data-palette="synapse"] body{background:radial-gradient(90% 60% at 92% 0,#d3f1fb,transparent 70%),radial-gradient(80% 60% at 20% 0,#dcd6ff,transparent 70%),#e9eefb}
+:root[data-palette="synapse-dark"] body{background:radial-gradient(70% 55% at 62% 0,#1d1d5c,transparent 75%),radial-gradient(50% 60% at 100% 60%,#0b2c4d,transparent 75%),#070b1c}
+:root[data-palette^="synapse"] #side{color:var(--body);border-right-color:#33459077;
+  background:radial-gradient(130% 34% at 0 0,#3a259e99,transparent),radial-gradient(130% 40% at 100% 100%,#0b4a7399,transparent),#0a0e27}
+:root[data-palette="synapse-dark"] #topbar{background:#0c1130cc}
+:root[data-palette="synapse"] #topbar{background:#ffffffb8}
+:root[data-palette^="synapse"] nav button.on{color:#fff;background:linear-gradient(110deg,#5b3df0,#0f7fc4)}
+:root[data-palette^="synapse"] nav button.on .pill{background:#ffffff2e;color:#fff}
+:where(:root[data-palette="synapse-dark"]) .mcard,:where(:root[data-palette="synapse-dark"]) .ov-trow,:where(:root[data-palette="synapse-dark"]) .dsect{background:linear-gradient(160deg,#191c4b,#0f1d40)}
+:where(:root[data-palette="synapse-dark"]) .ov-panel{background:linear-gradient(160deg,#171944,#0d1a3a)}
+
 /* ================================ RAZOR FINISH =========================================
    A finish, not just colours: surfaces are graphite ramps with a 1px GRADIENT edge (bright along
    the top, fading down the sides), a specular streak on the top edge of each card, and wells for
@@ -2013,6 +2076,10 @@ R"HTML(
         <span id="notif-label">Reminders</span>
       </button>
       <select id="palette-select" title="Color theme">
+        <optgroup label="Synapse">
+          <option value="synapse">Synapse Light</option>
+          <option value="synapse-dark">Synapse Dark</option>
+        </optgroup>
         <optgroup label="Vivid">
           <option value="aurora">Aurora</option>
         </optgroup>
@@ -2083,9 +2150,9 @@ R"HTML(
 
     <h3>Tabs</h3>
     <p><b>Synapse</b> - a 3D map of your computers and agents, with a colored marker for each project and the routes it takes between them.
-       Drag to turn it. Point at a project in the list to turn the map to its stops; point at a marker to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
+       Drag to turn it, scroll to zoom in on whatever is under the pointer, and click empty space to see the whole map again. Point at a project in the list to turn the map to its stops; point at a marker to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
        <b>Waiting on you</b> lists what needs an answer, then the TODOs tagged <code>for:human</code>; answer or close each one there.
-       <b>Devices</b> chooses which computers are drawn and shows how each one is doing. Sample data sends nothing.</p>
+       <b>Devices</b> chooses which computers are drawn and shows how each one is doing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
        and drift warnings, all at a glance.<br>
        <b>Search</b> - find anything by text or tag; toggle card/list view; open a result to

@@ -7,9 +7,10 @@ const agentPhoneKey='jot mobile',agentTurn=Math.PI*2;
 
 // THE SCENE: every body, project and route with its place in space, and nothing about the screen.
 // You are the sun, at the origin. x and z span the plane the orbits lie in, y is up.
-function agentSky(model,now,{width,kinds=new Map(),order=new Map(),names=[],was=null,health=new Map(),show={}}){
+function agentSky(model,now,{width,height=0,kinds=new Map(),order=new Map(),names=[],was=null,health=new Map(),show={}}){
   const day=86400000,phone=width<560,W=width,grow=phone?1.55:1;
-  const H=phone?Math.round(Math.max(W*1.5,560)):Math.round(Math.min(Math.max(W*.62,560),820));
+  // It takes the height it is given. Without one, the height follows from the width.
+  const H=height>=200?height:phone?Math.round(Math.max(W*1.5,560)):Math.round(Math.min(Math.max(W*.62,560),820));
   const bodies=new Map(),hits=[];
   const hit=(kind,item,label,cls='')=>{hits.push({kind,item,label,cls});return hits.length-1;};
   const body=(name,key=name.toLowerCase(),kind=kinds.get(key)||agentKind(name))=>{
@@ -118,7 +119,7 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),names=[],was=
     const ring=b.tasks.filter(t=>t.running===run);
     ring.forEach((t,n)=>Object.assign(t,{n,m:ring.length,ring:b.r+(run?17:30)*grow}));
   }
-  const sig=JSON.stringify([W,list.map(s=>[s.key,s.kind,s.wait,s.problems,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.color])]),
+  const sig=JSON.stringify([W,H,list.map(s=>[s.key,s.kind,s.wait,s.problems,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.color])]),
     tokens.map(({p,stuck})=>[p.key,p.stage,p.from,p.to,p.name,p.title,p.look.color,stuck]),legs.map(l=>[l.family,l.a.key,l.b.key,l.past]),model.inbox.map(e=>[e.id,e.fyi])]);
   return {W,H,phone,grow,sun,bodies:list,all:[...bodies.values()].filter(b=>b!==mobile),legs,tokens,hits,sig,places};
 }
@@ -154,6 +155,31 @@ function agentFrame(bodies,yaw,pitch,W,H,{right=0,most=9}={}){
   c.zoom=Math.min((w-2*side)/(r-l),(H-top-low)/(b-t),most);
   c.ox=w/2-c.zoom*(l+r)/2;c.oy=top+(H-top-low)/2-c.zoom*(t+b)/2;
   return c;
+}
+// The point in space seen at a place on the screen, at a given depth.
+function agentPoint(c,x,y,near){
+  const s=c.zoom*agentDepth/(agentDepth-near),X=(x-c.ox)/s,up=(c.oy-y)/s;
+  const cy=Math.cos(c.yaw),sy=Math.sin(c.yaw),cp=Math.cos(c.pitch),sp=Math.sin(c.pitch),Z=near*cp-up*sp;
+  return [c.x+X*cy+Z*sy,c.y+up*cp+near*sp,c.z+Z*cy-X*sy];
+}
+// ZOOMING IN. A lens enlarges the natural view k times and holds one point in space at one place on
+// the screen, so the map also turns about that point. No lens is the natural view.
+function agentHold(c,lens){
+  if(!lens)return c;
+  c.zoom*=lens.k;
+  const p=agentProject(c,...lens.at);
+  c.ox+=lens.x-p.x;c.oy+=lens.y-p.y;
+  return c;
+}
+// The next lens when the view is scrolled by a factor at x, y. c is what is on the screen now, home the
+// natural view. On the way out the map drifts back, so that it arrives there without a jump.
+function agentZoom(lens,c,home,x,y,by,near){
+  const from=lens?.k||1,k=Math.min(8,from*by);
+  if(k<=1.03)return null;
+  const at=agentPoint(c,x,y,near);
+  if(k>=from)return {k,x,y,at};
+  const p=agentProject(home,...at),part=(from-k)/(from-1);
+  return {k,x:x+(p.x-x)*part,y:y+(p.y-y)*part,at};
 }
 // Turn the map so that what matters stands apart, in front, with nothing over it.
 function agentAim(focus,all,from,W,H,o){

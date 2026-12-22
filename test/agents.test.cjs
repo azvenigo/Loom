@@ -10,10 +10,10 @@ const script = file => {
 };
 const names = 'agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,'+
     'agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,agentName,agentLetter,'+
-    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem';
+    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentHold,agentZoom,agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem';
 const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,
     agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,
-    agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,
+    agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentHold,agentZoom,
     agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem} =
     vm.runInNewContext(script('SynapseMap.h') + script('Agents.h') + '\n({'+names+'})',{URL,URLSearchParams});
 
@@ -575,13 +575,41 @@ test('network gear is drawn only when asked for, and problems show on what is', 
 });
 
 test('any number of computers stays inside the map from every side', () => {
-    for(const width of [360,900,1500])for(let n=1;n<9;n++){
+    for(const [width,height] of [[360],[900],[1500],[1900,430],[700,1100]])for(let n=1;n<9;n++){
         const ev = Array.from({length:n},(_,i)=>event(20+i,'start',{agent:'claude',device:'pc'+i,task:'t'+i,project:'job'+i,summary:'Busy'}));
-        const sky = agentSky(agentModel(ev,now,60,[]),now,{width});
+        const sky = agentSky(agentModel(ev,now,60,[]),now,{width,height});
+        if(height)assert.equal(sky.H,height);
         assert.ok(sky.bodies.length>Math.min(n,7));
         for(let yaw=0;yaw<6.3;yaw+=.4)for(const pitch of [.12,.5,1.35])for(const {b,x,y,s} of shown(sky,yaw,pitch))
             assert.ok(x-b.r*s>=0&&x+b.r*s<=sky.W&&y-b.r*s>=0&&y+b.r*s<=sky.H,[width,n,yaw,pitch,b.name,x,y].join(' '));
     }
+});
+
+test('zooming keeps what is under the pointer there, and zooming out ends at the natural view', () => {
+    const sky = agentSky(agentModel([event(20,'start',{agent:'claude',device:'pc',task:'t',summary:'Busy'})],now,60,[]),now,{width:900,height:600});
+    const all = [sky.sun,...sky.bodies], home = () => agentFrame(all,.35,.5,sky.W,sky.H), near = (a,b,why) => assert.ok(Math.abs(a-b)<1e-6,why+' '+a+' '+b);
+    const b = sky.bodies.at(-1), p = agentProject(home(),b.x,b.y,b.z);
+    let lens = null, cam = home();
+    for(let i=0;i<5;i++){
+        lens = agentZoom(lens,cam,home(),p.x+3,p.y-2,1.3,p.near);cam = agentHold(home(),lens);
+        const q = agentProject(cam,...lens.at);
+        near(q.x,p.x+3,'x');near(q.y,p.y-2,'y');
+    }
+    near(cam.zoom,home().zoom*1.3**5,'zoom');
+    const seen = agentProject(cam,b.x,b.y,b.z);
+    assert.ok(Math.hypot(seen.x-p.x,seen.y-p.y)<15,'the body stays by the pointer');
+    // Turning goes round the point that is held.
+    const turned = agentHold(agentFrame(all,1.4,.5,sky.W,sky.H),lens);
+    near(agentProject(turned,...lens.at).x,lens.x,'turned');
+    // Out again with the pointer somewhere else: no jump at the end.
+    let left = 1e9;
+    while(lens){
+        const s = agentProject(cam,0,0,0), h = agentProject(home(),0,0,0);
+        left = Math.hypot(s.x-h.x,s.y-h.y);
+        lens = agentZoom(lens,cam,home(),700,80,.9,0);cam = agentHold(home(),lens);
+    }
+    assert.ok(left<60,'the last step moves the centre by '+left);
+    assert.equal(agentZoom({k:8,x:0,y:0,at:[0,0,0]},home(),home(),10,10,2,0).k,8);
 });
 
 test('turning the map to a project sets its stops apart and closes in on them', () => {

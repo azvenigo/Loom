@@ -1,16 +1,20 @@
 R"AGENTS(
 /* A chart of space: computers as planets, stations and ships round you, and the routes projects take between them. */
-#list:has(.ag){background:radial-gradient(ellipse at 50% 0,#1a1f4a,transparent 60%),#070b18;padding:20px 24px 48px}
+#list:has(.ag){background:radial-gradient(ellipse at 50% 0,#1a1f4a,transparent 60%),#070b18;padding:18px 24px 20px;display:flex;flex-direction:column}
 #side{overflow-y:auto}
-.ag{--edge:#26335a;--muted:#9daec7;--mint:#58f2c8;--gold:#ffc575;--cyan:#6adfff;
-  font:14px/1.45 Geist,var(--sans);color:#f2f6ff;container-type:inline-size;
+/* The map and its key are always night. What surrounds them follows the theme, see the end. */
+.ag,.ag .stage-a,.ag .legend-a{--edge:#26335a;--muted:#9daec7;--mint:#58f2c8;--gold:#ffc575;--cyan:#6adfff;--rose:#ff8da0;
+  --key:#121c36;--key-ink:#c7d6ec;--key-up:#1c2a4c;--key-up-ink:#fff;--key-line:#5468a0;--round:#ffffff0a;--round-up:#ffffff1c;--round-ink:#c2d0ea;
+  --card:linear-gradient(110deg,#20196b,#0b3a63);--card-line:#33459077;--strong:#fff;--soft:#c6d3ee;--done:#a9e9d6;color:#f2f6ff}
+.ag{flex:1 0 auto;min-width:0;display:flex;flex-direction:column;
+  font:14px/1.45 Geist,var(--sans);container-type:inline-size;
   --fixed:"Geist Mono",var(--mono);font-variant-numeric:tabular-nums}
 .ag *{box-sizing:border-box}
 .ag [hidden]{display:none!important}
-.ag button{appearance:none;border:1px solid var(--edge);background:#121c36;
-  color:#c7d6ec;border-radius:7px;padding:7px 11px;font:500 12px Geist,var(--sans);
+.ag button{appearance:none;border:1px solid var(--edge);background:var(--key);
+  color:var(--key-ink);border-radius:7px;padding:7px 11px;font:500 12px Geist,var(--sans);
   cursor:pointer;display:inline-flex;gap:7px;align-items:center;text-align:left;min-width:0}
-.ag button:hover,.ag button[aria-pressed=true]{background:#1c2a4c;color:white;border-color:#5468a0}
+.ag button:hover,.ag button[aria-pressed=true]{background:var(--key-up);color:var(--key-up-ink);border-color:var(--key-line)}
 .ag button:disabled{opacity:.5;cursor:default}
 .ag :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .ag svg{width:16px;height:16px;flex:none}
@@ -23,11 +27,17 @@ R"AGENTS(
 @keyframes a-in{from{opacity:0;transform:translateX(14px)}}
 @keyframes a-up{from{opacity:0;transform:translateY(18px)}}
 
-/* The bar: only icons. */
+/* The bar: the name, then what waits, then icons. */
+.ag .word-a{width:182px;height:26px;margin:0 14px 0 2px;overflow:visible;filter:drop-shadow(0 0 7px #6f7dff99)}
+.ag .w1-a{stop-color:#b18cff}
+.ag .w2-a{stop-color:#7fe3ff}
+.ag .w3-a{stop-color:#7dffd9}
+.ag .spark-a{fill:#fff;transform-box:fill-box;transform-origin:center;animation:a-spark 5s ease-in-out infinite}
+@keyframes a-spark{50%{transform:scale(1.35) rotate(45deg)}}
 .ag .bar-a{margin:0 0 12px;gap:6px;flex-wrap:wrap}
 .ag .ask-a{font-size:13px;font-weight:600;padding:8px 14px}
 .ag .gear-a{font-size:13px;padding:8px 14px}
-.ag .gear-a.bad-a,.ag .sub-a.bad-a{color:#ff8da0}
+.ag .gear-a.bad-a,.ag .sub-a.bad-a{color:var(--rose)}
 .ag .bar-a .mode-a{margin-left:8px}
 .ag .info-a.need-a{cursor:pointer}
 .ag .mode-a{display:flex;align-items:center;gap:7px;font:500 11px var(--fixed);color:var(--mint);
@@ -36,22 +46,24 @@ R"AGENTS(
 .ag .dot-a,.ag .mode-a:before{content:"";display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;
   background:currentColor;box-shadow:0 0 9px currentColor}
 .ag .mode-a:before{animation:a-breathe 2.4s ease-in-out infinite}
-.ag .icon-a{padding:8px;border-radius:50%;background:#ffffff0a;border-color:transparent;color:#c2d0ea}
-.ag .icon-a:hover{background:#ffffff1c;border-color:transparent}
-.ag .icon-a[aria-pressed=true]{background:#5b6cff33;color:white;border-color:transparent}
+.ag .icon-a{padding:8px;border-radius:50%;background:var(--round);border-color:transparent;color:var(--round-ink)}
+.ag .icon-a:hover{background:var(--round-up);border-color:transparent}
+.ag .icon-a[aria-pressed=true]{background:#5b6cff33;color:var(--strong);border-color:transparent}
 .ag .go-a,.ag .go-a:hover{background:linear-gradient(135deg,#7d5cff,#2fb8ff);color:white}
 
 /* What the pointer is on. Its height never changes, so the map below it never moves. */
 .ag .info-a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px 18px;align-content:center;height:68px;
-  margin-bottom:12px;padding:0 18px;border-radius:14px;border:1px solid #33459077;background:linear-gradient(110deg,#20196b,#0b3a63)}
-.ag .info-a b{font-size:14.5px;font-weight:600;color:#fff}
-.ag .info-a span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;color:#c6d3ee}
-.ag .info-a .state-a{text-align:right;color:#dfe8fb}
-.ag .info-a .act-a{text-align:right;color:#a9e9d6}
+  margin-bottom:12px;padding:0 18px;border-radius:14px;border:1px solid var(--card-line);background:var(--card)}
+.ag .info-a b{font-size:14.5px;font-weight:600;color:var(--strong)}
+.ag .info-a span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;color:var(--soft)}
+.ag .info-a .state-a{text-align:right}
+.ag .info-a .act-a{text-align:right;color:var(--done)}
 .ag .info-a.need-a .act-a{color:var(--gold);font-weight:600}
 /* The map key: a small card of symbols beside the map. Pointing at one shows its meaning. */
-.ag .view-a{display:flex;align-items:flex-start;gap:12px}
-.ag .legend-a{flex:none;position:relative;z-index:6;padding:4px 8px;border-radius:14px;border:1px solid #33459077;
+/* The map takes all the room that is left, and never less than it needs. */
+.ag .view-a{flex:1 0 420px;min-height:0;display:flex;gap:12px}
+.ag:has(.history-a:not([hidden])) .view-a{flex-basis:max(420px,62vh)}
+.ag .legend-a{flex:none;align-self:flex-start;position:relative;z-index:6;padding:4px 8px;border-radius:14px;border:1px solid #33459077;
   background:linear-gradient(160deg,#20196b,#0b3a63)}
 .ag .legend-a>div{display:grid;grid-template-columns:repeat(2,34px);padding:6px 0}
 .ag .legend-a>div+div{border-top:1px solid #ffffff1c}
@@ -73,22 +85,23 @@ R"AGENTS(
     linear-gradient(135deg,#060a20,#0d0827 55%,#020f1e);
   box-shadow:0 24px 70px #01030c99,inset 0 1px #ffffff12}
 /* The map is a canvas. Over each thing on it lies an unseen button, moved along with it. */
-.ag .space-a{position:relative;overflow:hidden;min-height:320px;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.ag .space-a{position:absolute;inset:0;overflow:hidden;overflow:clip;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .ag .space-a.on-a{cursor:pointer}
 .ag .space-a.turn-a,.ag .space-a.turn-a .hit-a{cursor:grabbing}
 .ag .sky-a{display:block;width:100%;height:100%}
 .ag .hits-a{position:absolute;inset:0;isolation:isolate}
 .ag .hit-a,.ag .hit-a:hover{position:absolute;left:0;top:0;padding:0;border:0;border-radius:50%;background:none;touch-action:pan-y}
 .ag .hit-a.task-a:hover,.ag .hit-a.agent-a:hover{box-shadow:0 0 0 2px #fff}
-.ag .reset-a{position:absolute;left:12px;bottom:12px;background:#141a45cc}
+.ag .reset-a{position:absolute;left:12px;bottom:12px;background:#141a45cc;z-index:1}
 
 /* The projects beside the map. */
-.ag .fleet-a{flex:none;width:204px;padding:10px 6px;border-radius:14px;border:1px solid #33459077;background:linear-gradient(200deg,#0b3a63,#20196b)}
+.ag .fleet-a{flex:none;width:204px;padding:10px 6px;border-radius:14px;border:1px solid var(--card-line);background:var(--card);
+  overflow:auto;contain:size;scrollbar-width:thin;scrollbar-color:#6478c8 transparent}
 .ag .fleet-a h2{padding:2px 8px 8px;font-size:13px}
 .ag .project-a{width:100%;gap:10px;align-items:flex-start;padding:7px 8px;background:none;border-color:transparent;border-radius:11px}
-.ag .project-a:hover,.ag .project-a:focus-visible{background:#ffffff1a;border-color:transparent}
-.ag .project-a b{display:block;font-size:13.5px;font-weight:600;color:#fff}
-.ag .project-a .sub-a{line-height:1.35}
+.ag .project-a:hover,.ag .project-a:focus-visible{background:var(--round-up);border-color:transparent}
+.ag .project-a b{display:block;font-size:13.5px;font-weight:600;color:var(--strong)}
+.ag .project-a .sub-a{line-height:1.35;color:var(--c,var(--muted))}
 .ag .project-a.rest-a{opacity:.7}
 
 /* The hover card beside a marker. */
@@ -234,17 +247,19 @@ R"AGENTS(
 .ag .ruler-a span:last-child{color:var(--mint)}
 
 /* The phone's Waiting view: the sky and replies, nothing else. */
-.ag.inbox-only-a .preview-a,.ag.inbox-only-a .audio-a,.ag.inbox-only-a .past-a,.ag.inbox-only-a .history-a{display:none}
+.ag.inbox-only-a .word-a,.ag.inbox-only-a .past-a,.ag.inbox-only-a .history-a{display:none}
 .ag.inbox-only-a textarea{font-size:16px}
 @container(max-width:850px){
   .ag .board-a{grid-template-columns:minmax(0,1fr)}
-  .ag .view-a{flex-wrap:wrap}
-  .ag .fleet-a{width:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .ag .view-a{flex:none;flex-wrap:wrap}
+  .ag .stage-a{height:max(420px,calc(100dvh - 250px))}
+  .ag .fleet-a{width:100%;contain:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
   .ag .fleet-a h2{grid-column:1/-1}
   .ag .reply-a textarea{font-size:16px}
 }
 @container(max-width:570px){
-  .ag .stage-a{border-radius:18px}
+  .ag .stage-a{border-radius:18px;height:max(520px,calc(100dvh - 250px))}
+  .ag .bar-a .word-a{width:154px;height:22px}
   .ag .view-a{flex-flow:column;align-items:stretch}
   .ag .stage-a{flex:none}
   .ag .legend-a{display:flex;flex-wrap:wrap;justify-content:center}
@@ -268,5 +283,30 @@ R"AGENTS(
   #shell:has(.ag) nav .pill,#shell:has(.ag) #topbar .stats,#shell:has(.ag) #agent-btn{display:none}
   #shell #list:has(.ag){padding:14px 9px}
 }
+/* The light Synapse theme: daylight round the map. */
+:root[data-palette="synapse"] #list:has(.ag){background:radial-gradient(ellipse at 88% 0,#d3f1fb,transparent 55%),radial-gradient(ellipse at 10% 0,#dcd6ff,transparent 55%),#e9eefb}
+:root[data-palette="synapse"] .ag{--edge:#bcc7ea;--muted:#55618c;--mint:#0a7560;--gold:#8f5200;--cyan:#0a6f9e;--rose:#b8264a;
+  --key:#fff;--key-ink:#2b3566;--key-up:#e4e2ff;--key-up-ink:#1a1458;--key-line:#8f86e8;--round:#5b4be014;--round-up:#5b4be026;--round-ink:#3d477c;
+  --card:linear-gradient(110deg,#e3dcff,#d2f0fb);--card-line:#b4bcec;--strong:#11163f;--soft:#39436f;--done:#0a6b58;color:#11163f}
+:root[data-palette="synapse"] .ag .w1-a{stop-color:#6a2fe0}
+:root[data-palette="synapse"] .ag .w2-a{stop-color:#0f6fd6}
+:root[data-palette="synapse"] .ag .w3-a{stop-color:#0a9a9a}
+:root[data-palette="synapse"] .ag .spark-a{fill:#c02a9a}
+:root[data-palette="synapse"] .ag .word-a{filter:drop-shadow(0 2px 5px #6a5cf055)}
+:root[data-palette="synapse"] .ag .stage-a{box-shadow:0 22px 50px -18px #2a2a7a80,inset 0 1px #ffffff12}
+/* Project and agent colors are made for the night, so by day they are mixed with ink. */
+:root[data-palette="synapse"] .ag .project-a .sub-a,:root[data-palette="synapse"] .ag .event-a strong{color:color-mix(in srgb,var(--c,#55618c) 38%,#11163f)}
+:root[data-palette="synapse"] .ag .box-a{background:linear-gradient(150deg,#fff,#f2f6ff)}
+:root[data-palette="synapse"] .ag .cap-a>svg{color:#5b4be0}
+:root[data-palette="synapse"] .ag .count-a{background:#5b4be018}
+:root[data-palette="synapse"] .ag .event-a{color:#2b3566;border-top-color:#d9e0f6}
+:root[data-palette="synapse"] .ag .event-a:hover{background:#eceaff}
+:root[data-palette="synapse"] .ag .event-a .summary-a{color:#39436f}
+:root[data-palette="synapse"] .ag .device-a{color:#55618c}
+:root[data-palette="synapse"] .ag .ranges-a button[aria-pressed=true]{color:#1a1458;background:#e4e2ff;border-color:#8f86e8}
+:root[data-palette="synapse"] .ag .lane-a>button{color:#2b3566}
+:root[data-palette="synapse"] .ag .lane-a>button:hover{color:#5b4be0}
+:root[data-palette="synapse"] .ag .lane-a .plot-a{background:linear-gradient(90deg,#d5dcf4 1px,transparent 1px) 0 0/16.66667% 100%;border-bottom-color:#e0e6f8;border-right-color:#0a9a9a}
+:root[data-palette="synapse"] .ag .plot-a .mark-a:hover,:root[data-palette="synapse"] .ag .plot-a .mark-a:focus{background:#11163f}
 @media(prefers-reduced-motion:reduce){.ag *{animation:none!important}}
 )AGENTS"
