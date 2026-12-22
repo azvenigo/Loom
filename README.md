@@ -242,18 +242,20 @@ prints its own peak, which is what keeps the rows from being read against each o
 
 ### Synapse
 
-Open the **Synapse** tab to see what your agents are doing, on a chart of space in 3D. You are the sun
-at the centre. Each computer is a body in orbit around you, drawn by its role in the `home-inventory`
-jot or by its name: a server is a planet, network storage a planet with rings, a desktop computer a
-space station, a laptop a large ship, the router a gate, and a small or unknown device an asteroid. The
-small ship close to you is your phone, where messages reach you. **Devices** chooses which ones are drawn, and
-the browser remembers it. Network gear and unnamed addresses start hidden, since no agent runs there.
-Work on a hidden device is still in the project list. The agents of a computer stand beneath
-it, each with its own mark. An active agent glows in the color of the project it is working on, one that
-waits on you has an amber ring, and an idle one is dimmed.
+Open the **Synapse** tab to see what your agents are doing, on a map in 3D. You are at the centre. Each
+computer circles you as a wireframe, drawn by its role in the `home-inventory` jot or by its name: a tower
+for a desktop computer, a blade for a server, a box with drive doors for network storage, a laptop, a
+router, a mesh satellite, a phone (where messages reach you), and a small box for anything else. What else the role says shows
+in the drawing: Linux or Windows gives a blade its mark, and a maker such as Synology or Lenovo, or a model
+such as DS920+, is written on it. The fans turn and the lamps blink while an agent works there.
+**Devices** chooses which computers are drawn, and the browser remembers it. Network gear and unnamed
+addresses start hidden, since no agent runs there. Work on a hidden device is still in the project list. The
+agents of a computer stand beneath it, each with its own mark. An active agent glows in the color of the
+project it is working on, one that waits on you has an amber ring, and an idle one is dimmed.
 
 Each project is a marker with its own color and icon, the same in every browser. It circles the
-computer where the project is being worked on, travels while it is handed over, and rests beside you
+computer where the project is being worked on, with a firefly round it while the work goes on, travels while
+it is handed over, and rests beside you
 or your phone when it waits for your answer (`?`). A stuck one shows `!`. A project that waits on you
 while an agent works on it elsewhere has two markers. A quiet project stays where it was last worked on
 for a day.
@@ -262,32 +264,47 @@ Lines chart the routes. A bright line with moving dots is the route a project is
 shows where it has been in the last three days.
 
 Drag to turn the map, or use the left and right arrow keys. **Projects**, the list beside the map, names every
-project with its color, icon and state, the ones that need you first. Point at one, and the map
-turns and closes in until all the stops of that project stand apart, while the rest dims. Click it to
-open the details.
+project with its color, icon and state, the ones that need you first. Projects with nothing but decisions
+for you stand together at the end, under **Long term**. Point at one, and the map
+turns and closes in until all the stops of that project stand apart, while the rest dims. Turning gears
+mean an agent is working on it. Click it to open the details.
 
 Scroll the mouse wheel to zoom in on whatever is under the pointer (`+` and `-` do the same from the
-keyboard). A click on empty space, or the button in the corner of the map, returns to the whole view. The
+keyboard), and back to zoom out, past the usual view until the whole map is small. A click on empty space,
+or the button in the corner of the map, returns to the usual view. The
 map fills the room the window gives it. The **Synapse Light** and **Synapse Dark** themes give the rest of
 the dashboard the same look.
 
+Your decisions circle you, one marker for each project, with that project's icon and a count. A question that
+belongs to no project has a `?`. In the lists, a jot's title is cut to its first statement (point at it for
+the rest), and its state, dates, due date and age are small tags.
+
+**Network** shows the same computers by how they are connected, with the router in the middle. A solid line is
+a cable, the thicker the faster, with its speed. A dashed line is Wi-Fi or a mesh satellite, and a dotted one
+means that nobody wrote down how it is connected. A cable's speed comes from the status feed, or else from the
+computer's role in the `home-inventory` jot (`2.5 GbE`, `2x1 GbE`, `Wi-Fi`). The line to the internet
+has the speeds of the feed's latest test.
+
 A jot belongs to the project that its topical tags name. When it has several, the one its name or
 summary mentions wins. Work on a project shows when an agent writes to Loom or reports a run, so an
-agent that never touches Loom is not on the map.
+agent that never touches Loom is not on the map. An agent is shown on the project it wrote about last, and
+on two when it goes back and forth between them. Writing to many jots within two minutes (six jots, or four
+projects) counts as tidying up, not as work on each of those projects.
 
-Point at a marker, and a card beside it shows its state and the jots to open: the ones behind this
-task, the project's open to-dos and its recent jots. The map holds still while the card is open.
-Point at anything else, and the panel above the map says what the thing is, how it is doing and
-whether it needs you. On a phone, tap instead. Click or tap a marker, a computer, an agent, a route
-or the sun to open the details and reply. The **?** button shows the map key, a small card of symbols beside
-the map. Point at a symbol to see what it means. The clock icon shows the timeline and the event stream.
+The map slows to a quarter of its speed while the pointer is over it, and stops while the pointer is on
+something. A card beside what you point at says how it is doing and what it needs from you. For a project it
+also lists the jots to open: the ones behind this task, the project's open to-dos and its recent jots. On a
+phone, tap instead. Click or tap a marker, a computer, an agent, a route or yourself to open the details and
+reply. The **?** button shows the map key, a small card of symbols beside the map. Point at a symbol to see
+what it means. The clock icon shows the timeline and the event stream.
 
 To show how each computer is doing, add a line `Status feed: https://…` to the `home-inventory` jot. It
 names a page that Loom loads in a hidden frame, and that passes a status report on with
 `parent.postMessage(report, origin)`. Loom reads these fields, all of them optional: `generated` (Unix
 seconds), `interval_s`, `checks[]` (`host`, `name`, `ok`, `detail`, `link`), `storage[]` (`host`, `mount`,
-`size`, `used`), `backups[]` (`host`, `name`, `ok`, `detail`, `last`, `every_h`) and `hosts{}` (`at`,
-`uptime_s`, `cpu_temp`, `mem`, `volumes[]`, `smart[]`, `units[]`). A computer with a problem is marked on
+`size`, `used`), `backups[]` (`host`, `name`, `ok`, `detail`, `last`, `every_h`), `hosts{}` (`at`,
+`uptime_s`, `cpu_temp`, `mem`, `volumes[]`, `smart[]`, `units[]`, `link`: `mbps`, `wired`) and
+`network.internet` (`down` and `up` in Mb/s, `ping` in ms, `at`). A computer with a problem is marked on
 the map, and its details list the problems, free space and links to its services.
 
 Device labels come from reports, the server hostname, the `home-inventory` jot or exact address
@@ -297,7 +314,7 @@ notes in the access list.
 questions that devices report. "Needs you" anywhere on the map means one of these. **Got it, no reply**
 settles a message, and you can still reply to it later from its project. **Mark done** adds `status:done`.
 Below them are **your decisions**: open to-dos tagged `for:human`, which hold nothing up and are counted
-apart. Open one to see what it wants next, taken from its "Next:" line. A reply sent there starts an agent
+apart, grouped by project. Open one to see what it wants next, taken from its "Next:" line. A reply sent there starts an agent
 that does what you wrote. Each card shows the whole question. **Show background**
 opens the rest of the conversation and the linked jots inside the card, with any page they link to.
 You can reply from the Synapse tab, from **Waiting** on Loom's phone page at `/m`, or from the jot

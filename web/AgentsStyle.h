@@ -1,5 +1,5 @@
 R"AGENTS(
-/* A chart of space: computers as planets, stations and ships round you, and the routes projects take between them. */
+/* A map: your computers as wireframes round you, and the routes projects take between them. */
 #list:has(.ag){background:radial-gradient(ellipse at 50% 0,#1a1f4a,transparent 60%),#070b18;padding:18px 24px 20px;display:flex;flex-direction:column}
 /* The page's wrapper is centered and capped. Here it spans the window and hands its height on. */
 #list>.contentwrap:has(>.ag){flex:1 0 auto;width:100%;max-width:none;display:flex;flex-direction:column}
@@ -26,6 +26,7 @@ R"AGENTS(
 .ag .mono-a{font:11px var(--fixed);color:var(--muted)}
 .ag .error-a{color:var(--gold);margin-bottom:10px}
 @keyframes a-breathe{50%{opacity:.4}}
+@keyframes a-turn{to{transform:rotate(1turn)}}
 @keyframes a-in{from{opacity:0;transform:translateX(14px)}}
 @keyframes a-up{from{opacity:0;transform:translateY(18px)}}
 
@@ -41,7 +42,6 @@ R"AGENTS(
 .ag .gear-a{font-size:13px;padding:8px 14px}
 .ag .gear-a.bad-a,.ag .sub-a.bad-a{color:var(--rose)}
 .ag .bar-a .mode-a{margin-left:8px}
-.ag .info-a.need-a{cursor:pointer}
 .ag .mode-a{display:flex;align-items:center;gap:7px;font:500 11px var(--fixed);color:var(--mint);
   text-transform:uppercase;letter-spacing:.09em}
 .ag .mode-a.warn-a{color:var(--gold)}
@@ -53,14 +53,6 @@ R"AGENTS(
 .ag .icon-a[aria-pressed=true]{background:#5b6cff33;color:var(--strong);border-color:transparent}
 .ag .go-a,.ag .go-a:hover{background:linear-gradient(135deg,#7d5cff,#2fb8ff);color:white}
 
-/* What the pointer is on. Its height never changes, so the map below it never moves. */
-.ag .info-a{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px 18px;align-content:center;height:68px;
-  margin-bottom:12px;padding:0 18px;border-radius:14px;border:1px solid var(--card-line);background:var(--card)}
-.ag .info-a b{font-size:14.5px;font-weight:600;color:var(--strong)}
-.ag .info-a span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;color:var(--soft)}
-.ag .info-a .state-a{text-align:right}
-.ag .info-a .act-a{text-align:right;color:var(--done)}
-.ag .info-a.need-a .act-a{color:var(--gold);font-weight:600}
 /* The map key: a small card of symbols beside the map. Pointing at one shows its meaning. */
 /* The map takes all the room that is left, and never less than it needs. */
 .ag .view-a{flex:1 0 420px;min-height:0;display:flex;gap:12px}
@@ -103,19 +95,38 @@ R"AGENTS(
 .ag .project-a{width:100%;gap:10px;align-items:flex-start;padding:7px 8px;background:none;border-color:transparent;border-radius:11px}
 .ag .project-a:hover,.ag .project-a:focus-visible{background:var(--round-up);border-color:transparent}
 .ag .project-a b{display:block;font-size:13.5px;font-weight:600;color:var(--strong)}
-.ag .project-a .sub-a{line-height:1.35;color:var(--c,var(--muted))}
+.ag .project-a .grow-a{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px}
+.ag .project-a b{flex:1 1 auto;max-width:100%}
+.ag .fleet-a h2.later-a{margin-top:8px;padding:10px 8px 6px;border-top:1px solid var(--card-line)}
+.ag .chips-a{flex:none;display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end;max-width:46%}
+.ag .chip-a,.ag .chip-a.age-a{flex:none;padding:1px 7px;border-radius:7px;font:500 11px/1.55 var(--fixed);white-space:nowrap;color:var(--c,var(--muted));
+  background:color-mix(in srgb,var(--c,#9daec7) 15%,transparent)}
 .ag .project-a.rest-a{opacity:.7}
+.ag .project-a{align-items:center}
+/* Two meshed gears: work going on. The small one has six teeth to the big one's nine, so it turns half as fast again. */
+.ag .gears-a{display:block;width:26px;height:26px}
+.ag .gears-a path{animation:a-turn 4.5s linear infinite}
+.ag .gears-a .small-a{animation-duration:3s;animation-direction:reverse}
 
 /* The hover card beside a marker. */
 .ag .peek-a{position:absolute;z-index:5;width:min(330px,calc(100% - 16px));max-height:calc(100% - 16px);overflow:auto;padding:12px;
   border-radius:16px;scrollbar-width:thin;scrollbar-color:#3b4d8a transparent;background:linear-gradient(160deg,#241c66fa,#0b1c48fa);
   border:1px solid #6478c8;box-shadow:0 18px 50px #01030cb3}
+.ag .peek-a.brief-a{width:max-content;max-width:min(300px,calc(100% - 16px));padding:9px 13px;pointer-events:none}
+.ag .peek-a.brief-a b{color:var(--strong)}
+.ag .peek-a .need-a{color:var(--gold)}
+.ag .peek-a .bad-a{color:var(--rose)}
 .ag .task-badge-a{background:var(--g);color:#0a0e2c;border-color:#ffffffb0}
 .ag .task-badge-a svg{stroke-width:2.1}
 .ag .task-state-a{font-size:13px;color:#dfe8fb}
-.ag .task-state-a b{display:block;font-weight:550}
-.ag .task-state-a span{color:var(--muted)}
-.ag .task-state-a.need-a b{color:var(--gold)}
+.ag .task-state-a .chips-a{justify-content:flex-start;max-width:none}
+.ag .task-state-a>span{display:block;margin-top:6px;color:var(--muted)}
+.ag .small-a.badge-a{width:22px;height:22px}
+.ag .small-a.badge-a svg{width:13px;height:13px}
+.ag .pile-a{padding:6px 0 4px}
+.ag .pile-a+.pile-a{border-top:1px solid #ffffff14}
+.ag .pile-head-a{gap:8px;padding:2px 0;font-size:13px;color:#eef3ff}
+.ag .pile-row-a{margin-top:5px;gap:8px;font-size:12.5px;color:#dbe4f7}
 .ag .jots-a{margin-top:10px;border-top:1px solid #ffffff1c}
 .ag .jots-head-a{margin:9px 0 3px;font-size:11.5px;color:var(--muted)}
 .ag .jot-row-a{width:100%;padding:6px 8px;background:none;border-color:transparent;font-size:12.5px;color:#dbe4f7}
@@ -195,7 +206,6 @@ R"AGENTS(
 .ag .recent-a .row-a{gap:8px;padding:3px 0}
 .ag .verb-a{flex:none;width:64px;font:10.5px var(--fixed);color:var(--muted)}
 .ag .age-a{flex:none;font:10.5px var(--fixed);color:var(--muted)}
-.ag .step-a{flex:none;font-size:11px;font-weight:600}
 .ag .line-a{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;
   margin-top:5px;font-size:12.5px;color:#c9d2e3}
 .ag .reason-a{margin-top:6px;font-size:13px;color:#ffb3bf}
@@ -254,13 +264,15 @@ R"AGENTS(
 @container(max-width:850px){
   .ag .board-a{grid-template-columns:minmax(0,1fr)}
   .ag .view-a{flex:none;flex-wrap:wrap}
-  .ag .stage-a{height:max(420px,calc(100dvh - 250px))}
+  .ag .stage-a{height:max(420px,calc(100dvh - 170px))}
   .ag .fleet-a{width:100%;contain:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
   .ag .fleet-a h2{grid-column:1/-1}
+  .ag .project-a{gap:6px;padding:7px 5px}
+  .ag .project-a .chip-a{max-width:100%;padding-inline:5px;overflow:hidden;text-overflow:ellipsis}
   .ag .reply-a textarea{font-size:16px}
 }
 @container(max-width:570px){
-  .ag .stage-a{border-radius:18px;height:max(520px,calc(100dvh - 250px))}
+  .ag .stage-a{border-radius:18px;height:max(520px,calc(100dvh - 170px))}
   .ag .bar-a .word-a{width:154px;height:22px}
   .ag .view-a{flex-flow:column;align-items:stretch}
   .ag .stage-a{flex:none}
@@ -268,10 +280,6 @@ R"AGENTS(
   .ag .legend-a>div{display:contents}
   .ag .key-item-a{position:static}
   .ag .key-item-a:hover::after,.ag .key-item-a:focus-visible::after{left:8px;right:8px;top:calc(100% + 6px);transform:none;width:auto;max-width:none}
-  .ag .info-a{grid-template-columns:minmax(0,1fr);height:112px;padding:0 14px}
-  .ag .info-a .state-a,.ag .info-a .act-a{text-align:left}
-  .ag .info-a .act-a{order:1}
-  .ag .info-a .what-a{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
   .ag .sheet-a.wide-a{width:auto;max-height:92%}
   .ag .sheet-a{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:74%;animation-name:a-up}
   .ag .stream-a{height:325px}
@@ -297,7 +305,7 @@ R"AGENTS(
 :root[data-palette="synapse"] .ag .word-a{filter:drop-shadow(0 2px 5px #6a5cf055)}
 :root[data-palette="synapse"] .ag .stage-a{box-shadow:0 22px 50px -18px #2a2a7a80,inset 0 1px #ffffff12}
 /* Project and agent colors are made for the night, so by day they are mixed with ink. */
-:root[data-palette="synapse"] .ag .project-a .sub-a,:root[data-palette="synapse"] .ag .event-a strong{color:color-mix(in srgb,var(--c,#55618c) 38%,#11163f)}
+:root[data-palette="synapse"] .ag .project-a .chip-a,:root[data-palette="synapse"] .ag .event-a strong{color:color-mix(in srgb,var(--c,#55618c) 38%,#11163f)}
 :root[data-palette="synapse"] .ag .box-a{background:linear-gradient(150deg,#fff,#f2f6ff)}
 :root[data-palette="synapse"] .ag .cap-a>svg{color:#5b4be0}
 :root[data-palette="synapse"] .ag .count-a{background:#5b4be018}

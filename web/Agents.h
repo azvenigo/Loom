@@ -13,10 +13,11 @@ function agentColor(device){
   for(const ch of device.toLowerCase())index=(index*31+ch.codePointAt(0))>>>0;
   return agentColors[index%agentColors.length];
 }
+// As exact as is worth reading: seconds for five minutes, minutes for five hours, hours for a day.
 function agentDuration(ms){
   if(ms<1000)return Math.max(0,Math.round(ms))+'ms';
-  const s=Math.floor(ms/1000),m=Math.floor(s/60),h=Math.floor(m/60);
-  return h>=24?Math.floor(h/24)+'d '+h%24+'h':h?h+'h '+m%60+'m':m?m+'m '+s%60+'s':s+'s';
+  const s=Math.floor(ms/1000),m=Math.floor(s/60),h=Math.floor(m/60),and=(n,unit)=>n?' '+n+unit:'';
+  return h>=24?Math.floor(h/24)+'d':h>=5?h+'h':h?h+'h'+and(m%60,'m'):m>=5?m+'m':m?m+'m'+and(s%60,'s'):s+'s';
 }
 function agentAge(now,t){return now-t<1000?'now':agentDuration(now-t)+' ago';}
 function agentTime(t){return new Date(t).toTimeString().slice(0,8);}
@@ -124,7 +125,10 @@ const agentTaskIcons={
   gem:'<path d="M7 4h10l4.5 6L12 21 2.5 10zM2.5 10h19M9 10l3 11 3-11"/>',
   planet:'<circle cx="12" cy="12" r="5.5"/><path d="M16.5 8.500c4-1 6-.5 5 1.5-1.5 3-14 8.5-18 8-2.5-.5-1-3 3.5-6"/>',
   bolt:'<path d="M13 2.5 5 14h6l-1 7.500L18.5 10H12z"/>',
-  moon:'<path d="M20 14.500A8.5 8.5 0 119.5 4a7 7 0 0010.5 10.500z"/>'
+  moon:'<path d="M20 14.500A8.5 8.5 0 119.5 4a7 7 0 0010.5 10.500z"/>',
+  // For what belongs to no project: something asked of you, and anything else.
+  ask:'<path d="M7.6 8.8a4.4 4.4 0 118.7 1.1c-.6 2.2-4.3 2.6-4.3 5.4M12 19.4h.01"/>',
+  note:'<path d="M5 3.500h14v11l-6 6H5zM19 14.500h-6v6M8.5 8h7M8.500 12h4"/>'
 };
 const agentIconWords=[[/loom/,'weave'],[/post|photo/,'camera'],[/image|picture/,'picture'],[/deck|card/,'cards'],[/game|play/,'pad'],
   [/librar|book/,'books'],[/secur|guard/,'shield'],[/movie|video|film/,'film'],[/key/,'key'],[/web|site/,'globe'],[/infra|network|server/,'net']];
@@ -153,6 +157,7 @@ function agentTopic({name='',summary='',tags=[],topic=''},known=new Map()){
   return named()||(topic.includes(':')||agentPlainTags.has(topic)?'':topic);
 }
 function agentLook(tag,known=new Map()){
+  if(!tag)return {color:'#c9b8ff',icon:'ask'};
   let hash=0;
   for(const ch of tag)hash=(hash*31+ch.codePointAt(0))>>>0;
   const own=['star','gem','planet','bolt','moon'];
@@ -166,6 +171,37 @@ function agentTagName(tag,titles){
     if(i>=0&&!/[a-z0-9]/i.test((t[i-1]||'')+(t[i+tag.length]||'')))return t.slice(i,i+tag.length);
   }
   return tag.slice(0,1).toUpperCase()+tag.slice(1);
+}
+// A LIST ROW says one thing. What a title says again (its project), and what only explains it, stays in the
+// tooltip. A date or a time in it becomes a tag beside it.
+const agentDates=/\s*\b(?:(?:by|on|until|due|before|after|around|about|since|from|for|at)\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\b(?:,?\s+20\d\d)?|20\d\d-\d\d-\d\d|\d{1,2}(?::\d\d)?\s?[ap]m\b)/gi;
+const agentDay=(t,now)=>new Date(t).toLocaleDateString('en-US',{month:'short',day:'numeric',...(new Date(t).getFullYear()===new Date(now).getFullYear()?{}:{year:'numeric'})});
+function agentBrief(text,project='',now=Date.now()){
+  const full=(text||'').replace(/\s+/g,' ').trim(),chips=[];
+  let s=full;
+  if(project){
+    const m=s.toLowerCase().startsWith(project.toLowerCase())&&s.slice(project.length).match(/^(?:\s*[:–—-]\s*|\s+)(?=\S{2})/);
+    if(m)s=s.slice(project.length+m[0].length);
+  }
+  s=s.replace(/\s*\([^()]*\)?\s*$/,'')||s;
+  const cut=s.slice(12).search(/; |\. | [–—-] /);
+  if(cut>=0)s=s.slice(0,12+cut);
+  s=s.replace(agentDates,(m,d)=>{
+    const iso=/^20\d\d-/.test(d)?agentDay(d+'T12:00',now):d.replace(/^[a-z]+/i,w=>w.slice(0,1).toUpperCase()+w.slice(1,3).toLowerCase()).replace(/(\d)(st|nd|rd|th)/i,'$1');
+    if(!chips.includes(iso))chips.push(iso);
+    return '';
+  }).replace(/\s+([,.?:;])/g,'$1').replace(/^[\s,:;.–—-]+|[\s,:;.–—-]+$/g,'').trim()||full;
+  if(s.length>72)s=s.slice(0,72).replace(/\s+\S*$/,'')+'…';
+  // A name like photoTool keeps its own capitals.
+  return {title:/^[a-z]+(?![A-Za-z])/.test(s)?s.slice(0,1).toUpperCase()+s.slice(1):s,full,chips};
+}
+// When a jot is due, from its tag: {text,late}, or null.
+function agentDue(tags,now){
+  const m=(tags||[]).map(t=>t.match(/^due:(\d{4}-\d\d-\d\d)(?:t(\d\d:\d\d))?/i)).find(Boolean),t=m&&new Date(m[1]+'T'+(m[2]||'23:59')).getTime();
+  if(!m||isNaN(t))return null;
+  const left=t-now,date=agentDay(t,now);
+  return left<0?{text:'Overdue '+agentDuration(-left),late:true}:date===agentDay(now,now)?{text:m[2]?'Due in '+agentDuration(left):'Due today',late:true}:
+    {text:left<14*86400000?'Due in '+agentDuration(left):'Due '+date,late:left<2*86400000};
 }
 // One marker per project and place: a project that waits on you while an agent works on it elsewhere
 // has two. from and to are the ends of its route.
@@ -216,6 +252,21 @@ function agentTasks(threads,inbox,work,moves,now){
   return out;
 }
 
+// Writing to many jots at once is tidying up, not work on each of their projects: six jots, or four
+// projects, by one agent within two minutes. A task that reports for itself is never tidying up.
+function agentSweeps(list){
+  const sweeps=new Set(),recent=new Map();
+  for(const [e,tag] of list){
+    if(!['write','done'].includes(e.kind)||e.task||!e.id)continue;
+    const near=(recent.get(e.key)||[]).filter(([w])=>e.t-w.t<120000);
+    near.push([e,tag]);
+    recent.set(e.key,near);
+    if(new Set(near.map(([w])=>w.id)).size>5||new Set(near.map(([,t])=>t).filter(Boolean)).size>3)
+      for(const [w] of near)sweeps.add(w);
+  }
+  return sweeps;
+}
+
 // Process the whole retained window before applying the display range. A task can start
 // before the left edge, and a reply can land after a long wait.
 function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJots=[],todos=[],known=new Map(),owed=[]){
@@ -249,20 +300,25 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     if(e.id&&tag)topicOf.set(e.id,tag);
     return tag;
   };
-  const track=e=>{
+  // Work is worked out at the end, when it is known which writes were tidying up.
+  const seenWork=[],track=e=>seenWork.push([e,e.kind==='read'?'':tagOf(e)]);
+  const follow=(e,tag,sweeps)=>{
     const k=e.kind,on=focus.get(e.key);
     // A read names no project. It continues what the same agent last wrote about.
     if(k==='read'){if(on&&!on.over&&e.t-on.t<600000)on.t=e.t;return;}
-    const tag=tagOf(e);
-    if(!tag||now-e.t>3*86400000||k==='done'&&!on||['You','Dispatcher'].includes(e.agent)||/^loom-/.test(e.agent)||['seen','question','answered'].includes(k))return;
+    if(!tag||sweeps.has(e)||now-e.t>3*86400000||k==='done'&&!on||['You','Dispatcher'].includes(e.agent)||/^loom-/.test(e.agent)||['seen','question','answered'].includes(k))return;
     // Where it was worked on, in order: the route the map draws.
     if(!visits.has(tag))visits.set(tag,[]);
     if(visits.get(tag).at(-1)?.who!==e.device)visits.get(tag).push({who:e.device,t:e.t});
     if(now-e.t>86400000)return;
     const key=runKey(e.device.toLowerCase(),tag);
-    if(!work.has(key))work.set(key,{tag,device:e.device});
+    if(!work.has(key))work.set(key,{tag,device:e.device,t:0});
     const w=work.get(key);
-    Object.assign(w,{agent:e.agent,t:e.t,id:e.id||w.id,summary:e.summary||w.summary||'',over:['done','notify','ask','finish','fail','handoff'].includes(k)});
+    // An agent works on one project at a time, so the one it leaves has stopped. Two cases are different:
+    // a task that reports for itself, and an agent back within minutes, which is two sessions side by side.
+    if(on&&on!==w&&!on.task&&!e.task&&e.t-w.t>300000)on.over=true;
+    Object.assign(w,{agent:e.agent,t:e.t,id:e.id||w.id,summary:e.summary||w.summary||'',task:e.task||'',
+      over:['done','notify','ask','finish','fail','handoff'].includes(k)});
     focus.set(e.key,w);
   };
   for(const e of events){
@@ -343,6 +399,8 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     n.rows.unshift(e);
     rows.push(e);
   }
+  const sweeps=agentSweeps(seenWork);
+  for(const [e,tag] of seenWork)follow(e,tag,sweeps);
   for(const {start,last} of tasks.values()){
     if(last.kind!=='working'&&now-last.t>90000)continue;
     const n=node(last);
@@ -393,7 +451,15 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     if(!looks.has(tag))looks.set(tag,{...agentLook(tag,known),name:agentTagName(tag,titles)});
     return looks.get(tag);
   };
-  for(const p of board){p.look=look(p.family);p.name=p.tag?p.look.name:p.title||'Untitled task';}
+  for(const p of board){
+    p.look=p.tag?look(p.family):{...agentLook(p.family,known),icon:p.stage==='yours'||agentStuck(p)?'ask':'note'};
+    p.name=p.tag?p.look.name:agentBrief(p.title,'',now).title||'Untitled task';
+  }
+  // Your decisions by project, the ones that matter most first, and last what belongs to none.
+  const piles=[...new Set(decisions.map(d=>d.tag))].sort((a,b)=>!a-!b).map(tag=>{
+    const l=tag?look(tag):{...agentLook(''),name:'Other'},mine=decisions.filter(d=>d.tag===tag);
+    return {key:'pile '+tag,tag,family:tag,name:l.name,look:l,list:mine,place:'You',stage:'done',from:'',to:'',threads:[],asks:[],work:null,t:mine[0].t,title:''};
+  });
   const list=[...nodes.values()];
   for(const n of list){
     n.latest=n.active.at(-1)||n.incoming[0]||n.waiting[0]||[n.rows[0],n.received[0]].filter(Boolean).sort((a,b)=>b.t-a.t)[0];
@@ -415,7 +481,7 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     d.members.push(n);
     n.color=d.color;
   }
-  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,decisions,since,threads,tasks:board,look,focus,visits,fleet:[...fleet.values()]};
+  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,decisions,piles,since,threads,tasks:board,look,focus,visits,fleet:[...fleet.values()]};
 }
 
 // One entry per conversation jot: who holds it now, the hops it took, and whether it is stuck.
@@ -483,11 +549,14 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
     if(stage==='running'&&now-pulse>180000)stage='stalled';
     const child=todos.filter(c=>(c.links||[]).includes(id)&&(c.tags||[]).includes('todo')&&!c.tags.includes('status:done')&&c.id/1000>=replyAt)
       .sort((a,b)=>b.id-a.id)[0];
-    if(child&&!tags.includes('status:done')&&['yours','done'].includes(stage)){stage='passed';holder='todo';hop('Todo',child.id/1000);t=Math.max(t,child.id/1000);}
+    // A todo someone has since edited is being worked on: passed on, not stuck. A day after the last edit it is
+    // an open to-do like any other, and nothing is on its way.
+    const worked=!!child&&(child.updated||child.id)-child.id>60e6,settled=stage==='done'&&worked&&now-child.updated/1000>86400000;
+    if(child&&!settled&&!tags.includes('status:done')&&['yours','done'].includes(stage)){
+      stage='passed';holder='todo';hop('Todo',child.id/1000);t=Math.max(t,(worked?child.updated:child.id)/1000);
+    }
     if(!stage)continue;
     const age=now-t;
-    // A todo someone has since edited is being worked on: passed on, not stuck.
-    const worked=!!child&&(child.updated||child.id)-child.id>60e6;
     // Only a jot can be answered, so without one there is nothing to ask of you.
     const stuck=!j?'':stage==='saved'?'Your reply is saved, but it was not sent to an agent.':
       stage==='queued'&&age>agentReplyExpires?'Never picked up. The dispatcher skips replies older than 6 hours; send it again.':
@@ -527,25 +596,30 @@ const agentGlyphs={
   nas:'<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8 6.5h8M8 10.5h8M12 17.5h.01"/>',
   phone:'<rect x="6.5" y="2" width="11" height="20" rx="2.6"/><path d="M11 18.5h2"/>',
   router:'<rect x="3" y="12" width="18" height="7" rx="1.6"/><path d="M7 12 5 4M17 12l2-8M7 15.5h.01M10.5 15.5h.01"/>',
+  satellite:'<rect x="7" y="3" width="10" height="18" rx="3"/><path d="M9.500 10.500a3.6 3.6 0 015 0M12 13.500h.01M10.500 17.500h3"/>',
+  internet:agentTaskIcons.globe,
   gadget:'<rect x="4" y="7" width="16" height="10" rx="2"/><path d="M8 17v3M16 17v3M8 12h.01M12 12h4"/>',
   node:'<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><circle cx="12" cy="12" r="3"/>'
 };
 const agentKindNames={desktop:'Desktop computer',laptop:'Laptop',server:'Server',nas:'Network storage',phone:'Phone',
-  router:'Network equipment',gadget:'Small device',node:'Device Loom has no name for'};
+  router:'Network equipment',satellite:'Mesh satellite',internet:'The internet',gadget:'Small device',node:'Device Loom has no name for'};
 function agentKind(name,role=''){
   const first=role.split(/\.\s/)[0],test=s=>
     /phone|mobile|android/.test(s)?'phone':/laptop|notebook|macbook|surface/.test(s)?'laptop':
-    /\bnas\b|synology|qnap/.test(s)?'nas':/router|switch|gateway|firewall/.test(s)?'router':
+    /\bnas\b|synology|qnap/.test(s)?'nas':/satellite|extender|access point|mesh node/.test(s)?'satellite':/router|switch|gateway|firewall/.test(s)?'router':
     /desktop|workstation|tower/.test(s)?'desktop':/server|linux|ubuntu|debian|apache|nginx|loom host/.test(s)?'server':'';
   return /\bkvm\b/i.test(name)?'gadget':test((first+' '+name).toLowerCase())||test(role.toLowerCase())||(/^[\d.:a-f]+$/i.test(name)?'node':'desktop');
 }
-function agentKinds(inventory){
-  const kinds=new Map();
-  for(const row of inventory.split('\n')){
-    const m=row.match(/^\|\s*\**([\w.-]+(?: [\w.-]+)*)\**\s*\|[^|]*\|([^|]*)\|/);
-    if(m)kinds.set(m[1].toLowerCase(),agentKind(m[1],m[2].trim()));
-  }
-  return kinds;
+const agentInventory=text=>text.split('\n').map(row=>row.match(/^\|\s*\**([\w.-]+(?: [\w.-]+)*)\**\s*\|[^|]*\|([^|]*)\|/)).filter(Boolean).map(m=>[m[1],m[2].trim()]);
+const agentKinds=inventory=>new Map(agentInventory(inventory).map(([name,role])=>[name.toLowerCase(),agentKind(name,role)]));
+// What the inventory says of a computer that shows in its drawing: its system, its maker and its model.
+const agentMakers=['be quiet!','Synology','QNAP','Lenovo','Dell','ASUS','Framework','TP-Link','Ubiquiti','Raspberry Pi'];
+function agentMakes(inventory){
+  return new Map(agentInventory(inventory).map(([name,role])=>{
+    const s=name+' '+role;
+    return [name.toLowerCase(),{os:/linux|ubuntu|debian|fedora|proxmox/i.test(s)?'linux':/\bwindows\b|\bwin ?\d/i.test(s)?'windows':'',
+      maker:agentMakers.find(m=>s.toLowerCase().includes(m.toLowerCase()))||'',model:(s.match(/\bDS\d{3,4}\+?/)||[''])[0]}];
+  }));
 }
 // Who an agent is: a mark per family, the same on every computer.
 const agentMarks={
@@ -575,55 +649,68 @@ function agentState(g,now){
 }
 const agentTitle=e=>e.jot?.summary||e.jot?.name||e.taskLabel||e.summary||e.task||'';
 const agentStuck=p=>p.threads.find(th=>th.stuck)?.stuck||'';
-// Anything on the map in plain words: what it is, how it is doing, and whether it needs the user.
+// A project's state in a word or two, for a tag. rank says how soon you want to know.
+function agentTag(p){
+  const stuck=!!agentStuck(p),[rank,text]=stuck?[0,'Stuck']:({yours:[0,'Needs you'],running:[1,'Working'],queued:[2,'Queued'],handoff:[2,'Handed over'],passed:[2,'Passed on']})[p.stage]||[3,'Quiet'];
+  return {rank,text,color:stuck?agentStageColors.stalled:agentStageColors[p.stage]};
+}
+// Anything on the map in plain words: its name, how it is doing, and what it needs from the user, if that
+// is anything at all.
 function agentDescribe(h,now,inbox=[],decisions=[]){
-  const {kind,item}=h,idle='Nothing needed from you',count=(n,one,many)=>n+' '+(n===1?one:many);
-  if(kind==='devices')return {name:'Devices',what:'Choose what the map draws, and see how each one is doing.',state:'',act:''};
-  if(kind==='you'){
-    const later=decisions.length?count(decisions.length,'decision','decisions')+' when you have time':'',need=inbox.filter(e=>!e.fyi).length,fyi=inbox.length-need;
-    return {name:'You',what:'The sun of this map. What agents ask or tell you collects here.',
-      state:[need?count(need,'thing is','things are')+' waiting on you':'',fyi?count(fyi,'message','messages')+' to read, no answer needed':'',later].filter(Boolean).join(' · ')||'Nothing new',
-      act:need?'Needs you: open it to answer':idle,need:!!need};
+  const {kind,item}=h,count=(n,one,many)=>n+' '+(n===1?one:many),join=(...parts)=>parts.filter(Boolean).join(' · ');
+  if(kind==='devices')return {name:'Devices',state:'',act:''};
+  if(kind==='station'&&item.link&&!item.agents.some(g=>g.live))return {name:item.name,state:item.link.say,act:''};
+  if(kind==='you'||kind==='station'&&item.phone){
+    const need=kind==='you'?inbox.filter(e=>!e.fyi).length:item.waiting,fyi=kind==='you'?inbox.length-need:0,later=kind==='you'?decisions.length:0;
+    return {name:kind==='you'?'You':'Your phone',act:need?count(need,'thing waits','things wait')+' for your answer':'',need:!!need,
+      state:join(fyi&&count(fyi,'message','messages')+' to read',later&&count(later,'decision','decisions')+' when you have time')||(need?'':'Nothing waiting')};
   }
-  if(kind==='station'&&item.phone){
-    const n=item.waiting;
-    return {name:'Your phone',what:'The small ship. Agents’ messages reach you here, and your replies leave from here.',
-      state:n?count(n,'message waits','messages wait')+' for you':'Nothing waiting',act:n?'Needs you: open it to answer':idle,need:!!n};
+  if(kind==='pile'){
+    const soon=item.list.map(d=>agentDue(d.jot.tags,now)).find(d=>d?.late);
+    return {name:item.look.name,act:'',state:join(count(item.list.length,'decision','decisions')+' when you have time',soon?.text)};
   }
   if(kind==='station'){
-    const bad=item.problems||[],live=item.agents.filter(g=>g.live).map(g=>agentName(g.agent)),waits=item.agents.filter(g=>g.waits.length).map(g=>agentName(g.agent));
-    return {name:item.name,what:(agentKindNames[item.kind]||agentKindNames.desktop)+' · '+count(item.agents.length,'agent','agents'),
-      state:live.length?live.join(', ')+(live.length>1?' are':' is')+' active here':item.t?'Quiet. Last activity '+agentAge(now,item.t):'Quiet',
-      act:!waits.length&&bad.length?count(bad.length,'problem','problems')+': '+bad[0]:waits.length?'Needs you: '+waits.join(', ')+(waits.length>1?' are':' is')+' waiting for your answer':idle,need:!!waits.length};
+    const bad=item.problems||[],who=test=>[...new Set(item.agents.filter(test).map(g=>agentName(g.agent)))],live=who(g=>g.live),waits=who(g=>g.waits.length);
+    return {name:item.name,state:live.length?live.join(', ')+' at work':item.t?'Last activity '+agentAge(now,item.t):agentKindNames[item.kind]||'',
+      act:waits.length?waits.join(', ')+(waits.length>1?' wait':' waits')+' for your answer':bad.length?count(bad.length,'problem','problems')+': '+bad[0]:'',need:!!waits.length};
   }
   if(kind==='agent'){
-    const [,text]=agentState(item,now),doing=item.doing?.summary||agentVerbs[item.doing?.kind]||'';
-    const base={name:agentName(item.agent)+' on '+item.device,what:agentRole(item.agent),need:!!item.waits.length,
-      act:item.waits.length?'Needs you: open it to answer':idle};
-    if(item.waits.length)return {...base,state:'Asked about: '+agentTitle(item.waits[0])+(item.waits.length>1?' and '+(item.waits.length-1)+' more':'')};
-    return {...base,state:text+(doing?' · '+doing:'')};
+    const doing=item.doing?.summary||agentVerbs[item.doing?.kind]||'',n=item.waits.length;
+    return {name:agentName(item.agent)+' on '+item.device,need:!!n,act:n?'Waits for your answer: '+agentTitle(item.waits[0])+(n>1?' and '+(n-1)+' more':''):'',
+      state:n?'':join(agentState(item,now)[1],doing)};
   }
-  const {stage,place,from,to,work,threads}=item,stuck=agentStuck(item),waits=stage==='yours';
-  const where=stage==='queued'?(to?' for '+to:''):['handoff','passed'].includes(stage)?(place==='You'?'':' to '+place):waits?(from?' · asked from '+from:''):place==='You'?'':' on '+place;
-  const talks=threads.length+item.asks.length,said=waits&&threads.find(th=>th.stage==='yours')?.said||item.title;
-  return {name:item.name,what:(item.tag?'Project':'Task')+(talks?' · '+count(talks,'conversation','conversations'):' · seen from what agents write in Loom'),
-    state:(stage==='running'&&!threads.length?agentName(work.agent)+' is working'+where:agentStages[stage]+where)+(said&&said!==item.name?' · '+said:'')+' · '+agentAge(now,item.t),
-    act:stuck?'Needs you: '+stuck:waits?'Needs you: open it to answer':idle,need:!!stuck||waits};
+  const {stage,place,from,to,work,threads}=item,stuck=agentStuck(item),waits=stage==='yours',age=agentAge(now,item.t),there=place==='You'?'':place;
+  const said=waits&&threads.find(th=>th.stage==='yours')?.said||item.title,title=said!==item.name?said:'';
+  const state=stage==='running'?agentName(work?.agent||'An agent')+(there&&' on '+there):stage==='done'?there?'Last worked on '+there:'Done':
+    stage==='queued'?'Waiting for an agent'+(to?' on '+to:''):stage==='handoff'?'Handed to '+(there||'you'):stage==='passed'?'Passed to another agent':
+    waits?(from?'Asked from '+from:'Asked'):agentStages[stage];
+  return {name:item.name,state:join(state,title,age),act:stuck?'Needs you: '+stuck:waits?'Needs your answer':'',need:!!stuck||waits};
 }
-// The map key. Every body, mark and stage drawn on the map has an entry here. Only the symbol
-// shows until it is pointed at, so each text has to make sense alone.
-const agentLegendStages=[[['running'],'Circling a computer: an agent there is working on the project'],[['queued'],'On its way to an agent, waiting for it to start'],
+// The map key. Every computer, mark and stage drawn on the map has an entry here. Only the symbol shows
+// until it is pointed at, so each text has to make sense alone.
+const agentLegendStages=[[['running'],'A firefly round a project: an agent is working on it'],[['queued'],'On its way to an agent, waiting for it to start'],
   [['handoff','passed'],'Passed to another agent'],[['yours'],'Beside your phone, or you: the project waits for your answer'],
   [['saved','stalled','failed'],'A stuck project: it needs you'],[['done'],'Parked: a quiet project, where it was last worked on']];
-const agentFormKey={
-  planet:['<circle cx="12" cy="12" r="8.5" fill="#1277dc" stroke="none"/><path d="M5 8c4-2 6 2 9 1s4-3 5-1M4 14c4 0 5 3 9 2s5-2 7-1" stroke="#2fe0c8"/>','A planet: a server. Its towns light up while an agent is active there'],
-  ringed:['<circle cx="12" cy="12" r="6" fill="#7c86ff" stroke="none"/><ellipse cx="12" cy="12" rx="11" ry="3.5" stroke="#d7c8ff" transform="rotate(-18 12 12)"/>','A ringed planet: network storage'],
-  station:['<ellipse cx="12" cy="12" rx="10" ry="4.5" stroke="#7ff0ff"/><path d="M12 4v16M2 12h20" stroke="#5f8bff"/>','A space station: a desktop computer'],
-  cruiser:['<path d="M2 9l4-1 10 1 6 3-6 3-10 1-4-1zM6 8l1-3h5l1 3" fill="#6a3dff" stroke="#38d6ff" stroke-width="1.5"/>','A large ship: a laptop, which travels'],
-  scout:['<path d="M4 7l5 3 10 2-10 2-5 3 2-5z" fill="#ff5fb0" stroke="#ffc575" stroke-width="1.5"/>','The small ship: your phone. Messages for you arrive here'],
-  gate:['<ellipse cx="12" cy="12" rx="6" ry="10" stroke="#2fe0d0" stroke-width="2.6" stroke-dasharray="4 1.6"/>','The gate: your router, the way out to the internet'],
-  rock:['<path d="M6 8l5-4 7 3 2 7-6 6-8-2-2-5z" fill="#5866a0" stroke="#a9b8e8" stroke-width="1.5"/>','An asteroid: a small device, or one Loom has no name for']
+const agentShapeKey={
+  desktop:['<path d="M4 5l9-2.5 7 3v14l-7 3L4 20zM13 2.5v20M4 5l9 1.5 7-1"/><circle cx="8.5" cy="11" r="2.2" stroke="#ff9a3d"/>','A tower: a desktop computer. Its fans turn while an agent works there'],
+  server:['<path d="M2 11l4-4h16v6l-3 4H2zM2 11h17v6M19 11l3-4"/><path d="M5 14h6" stroke="#ff9a3d"/><circle cx="15.5" cy="14" r=".7" stroke="#58f2c8"/>','A flat blade: a server, with the mark of its system'],
+  nas:['<path d="M3 6h18v13H3zM7 6v13M11 6v13M15 6v13"/><circle cx="18" cy="10" r=".8" stroke="#58f2c8"/>','A box with four doors: network storage'],
+  laptop:['<path d="M6 4h13v10H6zM6 14l-4 5h16l1-5"/>','A laptop'],
+  phone:['<path d="M9.500 6h11q1.500 0 .8 1.400l-4.600 9.200q-.7 1.400-2.200 1.400h-11q-1.500 0-.8-1.400L7.300 7.400Q8 6 9.500 6z" stroke="#ff7fb4"/><path d="M8.500 18l-.2 1.500" stroke="#ffcf85"/>','Your phone. Messages for you arrive here'],
+  router:['<path d="M3 14h18v6H3zM6 14V5M10 14V5M14 14V5M18 14V5"/>','A box with antennas: network equipment'],
+  satellite:['<rect x="7" y="2.500" width="10" height="19" rx="3"/><path d="M9.300 10.500a3.800 3.800 0 015.400 0" stroke="#6adfff"/><circle cx="12" cy="13.500" r=".6" stroke="#58f2c8"/>','A mesh satellite. It carries the Wi-Fi further'],
+  internet:[agentTaskIcons.globe,'A globe: the internet, with the speed that was measured last'],
+  gadget:['<path d="M4 9h16v8H4z"/><circle cx="8" cy="13" r=".8" stroke="#58f2c8"/>','A small box: a small device, or one Loom has no name for']
 };
+// Two gears that mesh, for work going on. Each tooth of one meets a gap of the other.
+const agentGears=(()=>{
+  const at=(r,a)=>[(r*Math.cos(a)).toFixed(2),(r*Math.sin(a)).toFixed(2)].join(' ');
+  const gear=(teeth,r,from)=>'M'+Array.from({length:teeth},(_,i)=>[[-.3,-.9],[-.17,.95],[.17,.95],[.3,-.9]].map(([o,h])=>at(r+h,from+(i+o)*Math.PI*2/teeth))).flat().join('L')+
+    'Z'+'M'+at(r*.36,0)+'A'+r*.36+' '+r*.36+' 0 1 0 '+at(r*.36,Math.PI)+'A'+r*.36+' '+r*.36+' 0 1 0 '+at(r*.36,0)+'Z';
+  const way=-.73,big=gear(9,6.5,way),small=gear(6,4.33,way+Math.PI+Math.PI/6);
+  return label=>'<svg class="gears-a" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" role="img" aria-label="'+label+'"><g transform="translate(8.1 15.2)"><path class="big-a" d="'+big+
+    '"/></g><g transform="translate(16.17 7.98)"><path class="small-a" d="'+small+'"/></g></svg>';
+})();
 function agentLegend(){
   const svg=body=>'<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+body+'</svg>';
   const ring=(color,extra='')=>svg('<circle cx="12" cy="12" r="5" fill="'+color+'" fill-opacity=".4"/><circle cx="12" cy="12" r="10" stroke="'+color+'" '+extra+'/>');
@@ -632,17 +719,22 @@ function agentLegend(){
   const letter=(ch,text)=>['<span class="key-letter-a">'+ch+'</span>',text];
   const flags={yours:'?',saved:'!'};
   return [
-    ['Bodies: computers',[['<span class="key-letter-a key-you-a">2</span>','The sun: you, with the number of things waiting on you'],
-      ...Object.values(agentFormKey).map(([body,text])=>[svg(body),text]),
-      [ring('#58f2c8','stroke-dasharray="15 6"'),'Turning ring: something is active on this computer'],[ring('#ffc575'),'Amber ring: an agent here is waiting on you']]],
-    ['Markers: projects',[[marker('#3fd0ff','camera'),'A project. Each one keeps its own color and icon. Point at it for its state and its jots'],
+    ['Computers',[['<span class="key-letter-a key-you-a">2</span>','You, with the number of things waiting on you'],
+      ...Object.values(agentShapeKey).map(([body,text])=>[svg('<g stroke="#8fc8ff" stroke-width="1.5">'+body+'</g>'),text]),
+      [ring('#ffc575'),'Amber ring: an agent here is waiting on you']]],
+    ['Markers: projects',[[marker('#3fd0ff','camera'),'A project. Each one keeps its own color and icon'],
+      ['<span style="color:#8ff0ff">'+agentGears('')+'</span>','Gears in the list: an agent is working on the project'],
       ...agentLegendStages.map(([stages,text])=>{
         const c=agentStageColors[stages[0]],flag=flags[stages[0]];
-        return [svg('<circle cx="12" cy="12" r="5.5" fill="#8fa9f0"'+(stages[0]==='done'?' fill-opacity=".35"':'')+'/><circle cx="12" cy="12" r="10" stroke="'+c+'"'+(stages[0]==='running'?' stroke-dasharray="5 4"':'')+'/>'+
+        return [svg('<circle cx="12" cy="12" r="5.5" fill="#8fa9f0"'+(stages[0]==='done'?' fill-opacity=".35"':'')+'/>'+(stages[0]==='running'?'<path d="M4.5 17.5A10 7 -35 0 1 18.5 5" stroke="#dcff7a" stroke-width="1.5" stroke-opacity=".6"/><circle cx="19" cy="5.5" r="2" fill="#fbffe6" stroke="#dcff7a"/>':
+            '<circle cx="12" cy="12" r="10" stroke="'+c+'"/>')+
           (flag?'<text x="12" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0e2c">'+flag+'</text>':'')),text];
       })]],
     ['Routes',[[svg('<path d="M2 19Q9 5 22 6" stroke="#3fd0ff" stroke-width="1.6"/><path d="M2 19Q9 5 22 6" stroke="#fff" stroke-width="2.6" stroke-dasharray=".1 5.6"/>'),'Bright line: the route a project is on now. Its dots move the way it goes'],
       [svg('<path d="M2 19Q9 5 22 6" stroke="#3fd0ff" stroke-width="1.6" stroke-dasharray="3 3.5" stroke-opacity=".75"/>'),'Dashed line: where a project has been in the last three days']]],
+    ['Decisions and network',[[svg('<circle cx="11" cy="13" r="8.500" fill="#080c28" stroke="#c9b8ff" stroke-width="1.500"/><circle cx="18.500" cy="5.500" r="4.500" fill="#c9b8ff"/><text x="18.500" y="8.300" text-anchor="middle" font-size="8" font-weight="800" fill="#0a0e2c">2</text>'),'Around you: a project with decisions for you, when you have time, and how many'],
+      ...[['A cable. The thicker the line, the faster it is','stroke-width="3"'],['Wi-Fi, or a satellite','stroke-width="1.8" stroke-dasharray="3.500 4"'],['A connection that is not written down anywhere','stroke-width="1.6" stroke-dasharray=".5 4"']].map(([text,how],i)=>
+        [svg('<path d="M2.500 18L21.500 6" stroke="'+['#4df0dc','#ff9be6','#aab8dc'][i]+'" '+how+'/>'),'Network: '+text.slice(0,1).toLowerCase()+text.slice(1)])]],
     ['Small icons: agents',[...marks,letter('A',agentRoles['']),letter('?',agentRole('Unnamed agent'))]]
   ];
 }
@@ -864,11 +956,15 @@ function agentHealth(feed,names,kinds,now){
     if(late(x.at,900)){h.problems.push('No status report for '+agentDuration((secs-x.at)*1000));continue;}
     if(x.cpu_temp)h.facts.push({name:'Processor',value:Math.round(x.cpu_temp)+' °C'});
     if(x.mem?.total)h.facts.push({name:'Memory',value:size(x.mem.available)+' free',part:1-x.mem.available/x.mem.total});
+    if(x.link?.mbps>0)h.facts.push({name:'Network',value:agentSpeed(x.link.mbps)+(x.link.wired===false?', Wi-Fi':', cable')});
     if(x.uptime_s)h.facts.push({name:'Running for',value:agentDuration(x.uptime_s*1000)});
     for(const v of list(x.volumes))volume(h,v);
     for(const d of list(x.smart))if(d.passed===false||d.media_errors>0)h.problems.push('Drive '+(d.model||d.dev)+(d.passed===false?' is failing':' has '+d.media_errors+' media errors'));
     for(const u of list(x.units))if(u.active!=='active')h.problems.push(u.name+' is '+u.active);
   }
+  const web=agentInternet(feed);
+  if(web)out.set(agentNetKey,{problems:[],links:[],up:0,facts:[{name:'Download',value:agentSpeed(web.down)},web.up&&{name:'Upload',value:agentSpeed(web.up)},
+    web.ping&&{name:'Response',value:web.ping+' ms'},{name:'Measured',value:agentAge(now,web.at)}].filter(Boolean)});
   for(const b of list(feed.backups)){
     const h=of(b.host);
     if(!b.ok)h.problems.push(b.name+' failed'+(b.detail?' ('+b.detail+')':''));
@@ -876,29 +972,53 @@ function agentHealth(feed,names,kinds,now){
   }
   return out;
 }
+// THE NETWORK: how each computer is connected. The speed of a cable comes from the status feed, which
+// reads it from the computer itself, or else from the inventory. The one to the internet is measured.
+const agentSpeed=mbps=>mbps>=1000?+(mbps/1000).toFixed(1)+' Gb/s':Math.round(mbps)+' Mb/s';
+function agentInternet(feed){
+  const x=feed?.network?.internet,n=k=>typeof x?.[k]==='number'&&x[k]>0?x[k]:0;
+  return n('down')&&n('at')?{down:n('down'),up:n('up'),ping:Math.round(n('ping')),at:n('at')*1000}:null;
+}
+function agentNetwork(feed,inventory,now){
+  const roles=new Map(agentInventory(inventory).map(([name,role])=>[name.toLowerCase(),role])),web=agentInternet(feed);
+  const wifi='#ff9be6',cable='#4df0dc',plain='#aab8dc';
+  const speeds=web&&[agentSpeed(web.down)+' down',web.up&&agentSpeed(web.up)+' up',web.ping&&web.ping+' ms'].filter(Boolean);
+  return {of(b){
+    if(b.kind==='internet')return {wired:true,mbps:web?.down||0,color:'#8ff0ff',
+      lines:web?[...speeds,...(now-web.at>172800000?['measured '+agentAge(now,web.at)]:[])]:['not measured yet'],
+      say:web?speeds.join(', ')+' · measured '+agentAge(now,web.at)+', once a day':'The speed is not measured yet'};
+    const role=roles.get(b.key)||'',fed=Object.entries(feed?.hosts||{}).find(([n])=>n.toLowerCase()===b.key)?.[1]?.link;
+    const m=role.match(/(?:(\d+)\s*x\s*)?(\d+(?:\.\d+)?)\s*(gbe|gb\/s|gbps|mb\/s|mbps)/i),told=m?m[2]*(/^g/i.test(m[3])?1000:1):0,twice=m?.[1]>1?m[1]+' x ':'';
+    if(/wi-?fi|wireless/i.test(role.split(/\.\s/)[0])||fed?.wired===false||!m&&!fed&&['phone','laptop'].includes(b.kind))return {wired:false,mbps:0,color:wifi,lines:['Wi-Fi'],say:'On Wi-Fi'};
+    const mbps=fed?.mbps>0?+fed.mbps:told;
+    if(mbps)return {wired:true,mbps,color:cable,lines:[(twice&&mbps===told?twice:'')+agentSpeed(mbps)],say:'On a cable, '+(twice&&mbps===told?twice:'')+agentSpeed(mbps)};
+    if(b.kind==='satellite')return {wired:false,mbps:0,color:wifi,lines:['mesh'],say:'Mesh satellite. The router does not tell how fast its link is'};
+    return {wired:null,mbps:0,color:plain,lines:[],say:'How it is connected is not written down'};
+  }};
+}
 // Where that feed is, named in the inventory jot: a page that passes it on with postMessage.
 const agentFeedUrl=inventory=>inventory.match(/^\W*status feed:?\W*(https?:\/\/[^\s)>*]+)/im)?.[1]||'';
 
-// The projects on the map as a list: one row each, whatever number of markers it has.
-function agentFleet(tasks,decisions=[]){
+// The projects as a list: one row each, whatever number of markers it has, and a few tags for its state.
+// Those with nothing but decisions for you come last, as long-term ones.
+function agentFleet(tasks,piles=[]){
   const rows=new Map();
   for(const p of tasks){
-    const stuck=!!agentStuck(p),waits=p.stage==='yours',s=p.stage;
-    const [rank,text]=stuck?[0,'Stuck, needs you']:waits?[0,'Needs your answer']:s==='running'?[1,'Running on '+p.place]:
-      s==='queued'?[2,'Waiting for an agent'+(p.to?' on '+p.to:'')]:s==='handoff'?[2,'On its way to '+p.place]:
-      s==='passed'?[2,'Left for another agent']:[3,'Quiet'+(p.place==='You'?'':' on '+p.place)];
+    const s=p.stage,{rank,text,color}=agentTag(p);
     let r=rows.get(p.family);
-    if(!r)rows.set(p.family,r={family:p.family,name:p.name,look:p.look,rank,item:p,lines:[]});
+    if(!r)rows.set(p.family,r={family:p.family,name:p.name,look:p.look,rank,item:p,lines:[],busy:false});
     if(rank<r.rank)Object.assign(r,{rank,item:p});
-    const color=stuck?agentStageColors.stalled:agentStageColors[s];
-    if(!r.lines.some(l=>l.text===text))r.lines.push({rank,text,color});
+    // Gears say that it is worked on, and a quiet one needs no word for it.
+    if(s==='running')r.busy=true;
+    if(rank!==1&&rank!==3&&!r.lines.some(l=>l.text===text))r.lines.push({rank,text,color});
   }
-  for(const [family,r] of rows){
-    const n=decisions.filter(d=>d.tag===family).length;
-    if(n)r.lines.push({rank:4,text:n+(n===1?' decision':' decisions')+' for you',color:'#c9b8ff'});
+  for(const g of piles){
+    const n=g.list.length,line={rank:4,text:n+(n===1?' decision':' decisions'),color:'#c9b8ff'};
+    if(rows.has(g.tag))rows.get(g.tag).lines.push(line);
+    else rows.set(g.tag,{family:g.tag,name:g.look.name,look:g.look,rank:4,item:null,pile:g,lines:[line],busy:false});
   }
   for(const r of rows.values())r.lines.sort((a,b)=>a.rank-b.rank);
-  return [...rows.values()].sort((a,b)=>a.rank-b.rank||b.item.t-a.item.t);
+  return [...rows.values()].sort((a,b)=>a.rank-b.rank||(b.item?.t||0)-(a.item?.t||0));
 }
 // The name, drawn in thin lines that stop just short of touching, like a synapse. A spark sits in the A.
 const agentWordmark=(()=>{
@@ -921,20 +1041,20 @@ function viewAgents(target,inboxOnly=false){
   root.innerHTML=`
     <div class="bar-a row-a">
       ${agentWordmark}
-      <button class="ask-a" data-help="Everything that needs you, in one list. Answer or close each one there."></button>
-      <button class="gear-a" title="Devices" data-help="Choose which devices the map draws, and see how they are doing."></button>
+      <button class="ask-a"></button>
+      <button class="gear-a"></button>
+      <button class="net-a" title="How everything is connected, and how fast">Network</button>
       <span class="mode-a" role="status">Connecting</span><span class="grow-a"></span>
-      <button class="icon-a pause-a"></button><button class="icon-a past-a" title="History" aria-label="History" data-help="A timeline and a list of everything the agents did.">${icon('time')}</button>
-      <button class="icon-a key-a" title="Map key" aria-label="Map key" data-help="Shows or hides the card that says what the symbols mean.">${icon('help')}</button>
+      <button class="icon-a pause-a"></button><button class="icon-a past-a" title="History" aria-label="History">${icon('time')}</button>
+      <button class="icon-a key-a" title="What the symbols mean. Drag to turn the map, scroll to zoom in or out, click anything to open it." aria-label="Map key">${icon('help')}</button>
     </div>
-    <div class="info-a"><b class="cut-a"></b><span class="act-a"></span><span class="what-a"></span><span class="state-a"></span></div>
     <div class="error-a" role="alert" hidden></div>
     <div class="view-a">
     <div class="legend-a" role="group" aria-label="Map key" hidden>${agentLegend().map(([title,rows])=>`<div role="group" aria-label="${title}">${rows.map(([mark,text])=>
       `<span class="key-item-a" tabindex="0" role="img" aria-label="${text}">${mark}</span>`).join('')}</div>`).join('')}</div>
     <div class="stage-a">
       <div class="space-a" role="group" aria-label="Computers, agents and projects"><canvas class="sky-a"></canvas><div class="hits-a"></div></div>
-      <button class="icon-a reset-a" title="Reset the view" aria-label="Reset the view" data-help="Turns the map back to where it started." hidden>${icon('reset')}</button>
+      <button class="icon-a reset-a" title="Reset the view" aria-label="Reset the view" hidden>${icon('reset')}</button>
       <div class="sheet-a" role="dialog" hidden></div>
       <div class="peek-a" role="group" aria-label="Task details" hidden></div>
       <div class="note-a" role="status"></div>
@@ -956,9 +1076,11 @@ function viewAgents(target,inboxOnly=false){
     </div>`;
   let disposed=false,paused=false,loading=false,live=false,now=base,offset=0,selected='',model,chosen=null;
   let epoch=0,after=0,serial=0,raw=[],pending=[],runs=[],triage=0,historyEnabled=true,tries=0;
-  let hosts=new Map(),kinds=new Map(),answers=[],threadJots=[],todos=[],hits=[],names=[],sheet=null,over=null,known=new Map(),was=null,peek=null,fleetSig='';
+  let hosts=new Map(),kinds=new Map(),makes=new Map(),answers=[],threadJots=[],todos=[],hits=[],names=[],sheet=null,over=null,known=new Map(),was=null,peek=null,fleetSig='';
   let owed=[],feed=null,feedUrl='',health=new Map(),drawn={};
   try{drawn=JSON.parse(localStorage.getItem('loom-map-devices')||'{}')||{};}catch{}
+  let network=false,inventory='';
+  try{network=!inboxOnly&&localStorage.getItem('loom-map-network')==='1';}catch{}
   let keyOpen=!inboxOnly;
   try{keyOpen=(localStorage.getItem('loom-map-key')??(inboxOnly?'0':'1'))==='1';}catch{}
   const order=new Map(),resolved=new Set();
@@ -969,11 +1091,12 @@ function viewAgents(target,inboxOnly=false){
     clearTimeout(note.timer);note.timer=setTimeout(()=>n.classList.remove('show-a'),6000);
   }
   function controls(){
-    mode.textContent=paused?'Paused':error.hidden?(live?'Live':'Connecting'):'Offline';
+    mode.textContent=paused?'Paused':error.hidden?(live?'':'Connecting'):'Offline';mode.title=live?'Live':'';
     mode.classList.toggle('warn-a',paused||!error.hidden);
-    const set=(b,name,label,on,help)=>{b.innerHTML=icon(name);b.title=label;b.dataset.help=help;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',!!on);};
-    set(pause,paused?'play':'pause',paused?'Resume':'Pause',paused,'Stops the map from updating until you resume.');
+    const set=(b,name,label,on)=>{b.innerHTML=icon(name);b.title=label;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',!!on);};
+    set(pause,paused?'play':'pause',paused?'Resume':'Pause',paused);
     find('.key-a').setAttribute('aria-pressed',keyOpen);find('.legend-a').hidden=!keyOpen;
+    find('.net-a').setAttribute('aria-pressed',network);
     past.setAttribute('aria-pressed',!!pref.history);
     find('.history-a').hidden=!pref.history;
   }
@@ -983,38 +1106,40 @@ function viewAgents(target,inboxOnly=false){
     keyOpen=!keyOpen;controls();
     try{localStorage.setItem('loom-map-key',keyOpen?'1':'0');}catch{}
   };
-  // THE PANEL: whatever is under the pointer, else what is open, else how to use the map.
+  find('.net-a').onclick=()=>{
+    network=!network;controls();closeSheet();lens=null;
+    try{localStorage.setItem('loom-map-network',network?'1':'0');}catch{}
+    if(model)drawSky();
+  };
+  // What waits on you, and what is wrong, in the two buttons at the top.
   function info(){
     if(!model)return;
-    const h=over||sheet,d=h?.help?{name:h.help[0],what:h.help[1],state:'',act:''}:h?agentDescribe(h,now,model.inbox,model.decisions):
-      {...agentDescribe({kind:'you'},now,model.inbox,model.decisions),name:'Overview',
-        what:matchMedia('(hover:none)').matches?'Tap anything to see what it is. Drag sideways to turn the map, tap empty space for the whole view.':'Point at anything to see what it is, click to open it. Drag to turn the map, scroll to zoom in there, click empty space for the whole view.'};
-    find('.info-a').classList.toggle('need-a',!!d.need);
     const need=inboxFor(e=>!e.fyi).length,later=model.decisions.length,ask=find('.ask-a'),bad=[...health.values()].reduce((n,h)=>n+h.problems.length,0);
-    ask.textContent=need?need+' waiting on you':later?'Nothing waiting · '+later+(later===1?' decision':' decisions'):'Nothing waiting on you';
-    ask.classList.toggle('go-a',!!need);ask.title=ask.textContent;
+    ask.textContent=need?need+' waiting on you':later?later+(later===1?' decision':' decisions')+' for you':'Nothing waiting on you';
+    ask.classList.toggle('go-a',!!need);
     const gear=find('.gear-a');gear.textContent='Devices'+(bad?' · '+bad+(bad===1?' problem':' problems'):'');gear.classList.toggle('bad-a',!!bad);
-    for(const [cls,text] of [['b',d.name],['.act-a',d.act],['.what-a',d.what],['.state-a',d.state]]){
-      const n=find('.info-a '+cls);if(n.textContent!==text)n.textContent=text;n.title=text;
-    }
   }
-  const openYou=()=>{sheet={kind:'you'};over=null;renderSheet();};
-  find('.ask-a').onclick=openYou;
+  find('.ask-a').onclick=()=>{sheet={kind:'you'};over=null;renderSheet();};
   find('.gear-a').onclick=()=>{if(sheet?.kind==='devices'){closeSheet();return;}sheet={kind:'devices'};over=null;renderSheet();};
-  // The panel goes where its "needs you" points.
-  find('.info-a').onclick=()=>{if(!sheet&&find('.info-a').classList.contains('need-a'))openYou();};
+  // How fast the map moves: a quarter with the pointer over it, and not at all while the pointer is on
+  // something, so that it can be read and clicked without a chase. The keyboard stops it as well.
+  let pace=1;
   function look(ev){
-    const g=ev.target.closest('.space-a [data-k]'),b=ev.target.closest('[data-help]'),row=ev.target.closest('.fleet-a [data-family]');
-    const next=g?hits[+g.dataset.k]:row?{kind:'task',item:fleet.get(row.dataset.family)}:b?{help:[b.title,b.dataset.help]}:null;
-    if(next!==over){over=next;info();}
+    const g=ev.target.closest('.space-a [data-k]'),row=ev.target.closest('.fleet-a [data-family]');
+    const next=over=g?hits[+g.dataset.k]:row?{kind:'task',item:fleet.get(row.dataset.family)}:null;
     spot(row?{family:row.dataset.family}:g&&topicOf(next),!!row);
-    if(ev.type!=='pointerover'||ev.pointerType!=='mouse')return;
-    if(next?.kind==='task'&&g)showPeek(next,g);
+    if(ev.type==='focusin'){
+      if(!ev.target.matches(':focus-visible'))return;
+      if(g)pace=0;else if(!root.matches(':hover'))pace=1;
+    }else if(ev.pointerType!=='mouse')return;
+    else pace=g?0:ev.target.closest('.stage-a')?.25:1;
+    if(g)showPeek(next,g);
     else if(card.contains(ev.target))clearTimeout(peek?.timer);
-    else if(peek){clearTimeout(peek.timer);peek.timer=setTimeout(hidePeek,350);}
+    else if(peek){clearTimeout(peek.timer);peek.timer=setTimeout(hidePeek,peek.brief?60:350);}
   }
   root.addEventListener('pointerover',look);root.addEventListener('focusin',look);
-  root.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse'){over=null;info();hidePeek();spot(null);}});
+  root.addEventListener('focusout',ev=>{if(!root.contains(ev.relatedTarget)&&!root.matches(':hover')){pace=1;hidePeek();}});
+  root.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse'){over=null;pace=1;hidePeek();spot(null);}});
   function filter(key){
     selected=key;chosen=null;
     find('.stream-a .scroll-a').scrollTop=0;
@@ -1034,6 +1159,25 @@ function viewAgents(target,inboxOnly=false){
   }
   const duration=e=>e.duration==null?'':(e.duration<1?'<1ms':agentDuration(e.duration))+(e.kind==='triage'||e.kind==='error'?' API':'');
   const age=t=>{const s=el('span','age-a',agentAge(now,t));s.dataset.time=t;return s;};
+  // A TAG: a state, a date or an age, in its own color.
+  const chip=(text,color='')=>{const c=el('span','chip-a',text);if(color)c.style.setProperty('--c',color);return c;};
+  const ageChip=t=>{const c=chip(agentDuration(Math.max(1000,now-t)));c.classList.add('age-a');c.dataset.time=t;c.dataset.timer='true';c.title='Changed '+new Date(t).toLocaleString();return c;};
+  // A jot in a list: a short title, and its dates as tags. The tooltip has the whole title.
+  function jotWords(text,tags,t,project){
+    const s=agentBrief(text,project,now),name=el('span','grow-a',s.title),box=el('span','chips-a'),due=agentDue(tags,now);
+    name.title=s.full;
+    if(due)box.append(chip(due.text,due.late?'#ff8da0':'#ffc575'));
+    if(tags?.includes('priority:high'))box.append(chip('High','#ff8da0'));
+    box.append(...s.chips.map(c=>chip(c,'#6adfff')));
+    if(t)box.append(ageChip(t));
+    return [name,box];
+  }
+  // The project a message or a decision belongs to, or a sign that it belongs to none.
+  function tagMark(tag,fallback='ask'){
+    const l=tag?model.look(tag):{...agentLook(''),icon:fallback,name:'No project'},m=el('span','badge-a task-badge-a small-a');
+    m.innerHTML='<svg viewBox="0 0 24 24">'+agentTaskIcons[l.icon]+'</svg>';m.style.setProperty('--g',l.color);m.title=l.name;
+    return m;
+  }
   async function openJotById(id){
     try{const j=await api('/jots/'+id);if(!disposed)openJot(j);}
     catch(err){note(err.message);}
@@ -1044,7 +1188,7 @@ function viewAgents(target,inboxOnly=false){
   }
 
   // THE SHEET: details on demand, for whatever was tapped. Polls refresh it unless a draft is open.
-  function closeSheet(){sheet=null;over=null;pane.hidden=true;pane.classList.remove('wide-a');pane.replaceChildren();info();aim();}
+  function closeSheet(){sheet=null;over=null;pane.hidden=true;pane.classList.remove('wide-a');pane.replaceChildren();aim();}
   const textButton=(label,run,cls='')=>{const b=el('button','quiet-a '+cls,label);b.type='button';b.onclick=run;return b;};
   function head(markHtml,title,sub,color){
     const top=el('div','row-a head-a');
@@ -1123,7 +1267,8 @@ function viewAgents(target,inboxOnly=false){
   function decision(d){
     const box=el('article','due-a'),b=el('button','jot-row-a'),body=el('div','due-body-a');
     body.hidden=true;b.type='button';b.setAttribute('aria-expanded','false');
-    b.append(el('span','grow-a',d.jot.summary||d.jot.name||'Jot '+d.id),age(d.t));
+    const title=d.jot.summary||d.jot.name||'Jot '+d.id;
+    b.append(...jotWords(title,d.jot.tags,d.t,d.tag));
     b.onclick=async()=>{
       const open=body.hidden;
       body.hidden=!open;b.setAttribute('aria-expanded',open);
@@ -1133,7 +1278,7 @@ function viewAgents(target,inboxOnly=false){
       try{j=await api('/jots/'+d.id);}catch(err){body.replaceChildren();body.hidden=true;b.setAttribute('aria-expanded','false');note(err.message);return;}
       const gone=text=>{resolved.add('d'+d.id+'-'+d.revision);box.remove();note(text);tries=4;poll();};
       const e=agentReplyTarget(j),row=el('div','row-a acts-a'),back=background({jot:j});
-      body.replaceChildren(prose(agentNextStep(j.text)||'No details.','said-a'));
+      body.replaceChildren(el('div','line-a',title),prose(agentNextStep(j.text)||'No details.','said-a'));
       if(e)body.append(agentReplyForm(e,{request:api,onSent:gone,onFail:err=>note(err.message)}));
       if(back)row.append(back.button);
       row.append(textButton('Open jot',()=>openJotById(d.id)));
@@ -1143,13 +1288,21 @@ function viewAgents(target,inboxOnly=false){
     box.append(b,body);
     return box;
   }
-  function decisionList(list,most=6){
+  function decisionList(list,most=6,byProject=false){
     const box=el('div','jots-a');
     if(!list.length)return box;
-    box.append(el('div','jots-head-a','Your decisions, no hurry'),...list.slice(0,most).map(decision));
-    if(list.length>most){
-      const more=textButton('Show all '+list.length,()=>{more.setAttribute('aria-expanded','true');more.hidden=true;box.append(...list.slice(most).map(decision));});
-      box.append(more);
+    const some=(into,list,most)=>{
+      into.append(...list.slice(0,most).map(decision));
+      if(list.length<=most)return;
+      const more=textButton('Show all '+list.length,()=>{more.setAttribute('aria-expanded','true');more.hidden=true;into.append(...list.slice(most).map(decision));});
+      into.append(more);
+    };
+    box.append(el('div','jots-head-a','Your decisions, no hurry'));
+    if(!byProject){some(box,list,most);return box;}
+    for(const g of model.piles){
+      const mine=list.filter(d=>d.tag===g.tag),part=el('section','pile-a'),top=el('div','row-a pile-head-a');
+      if(!mine.length)continue;
+      top.append(tagMark(g.tag),el('b','grow-a cut-a',g.name));part.append(top);some(part,mine,3);box.append(part);
     }
     return box;
   }
@@ -1203,7 +1356,8 @@ function viewAgents(target,inboxOnly=false){
       return box;
     }
     const title=agentTitle(e),asked=(e.question||e.summary||'').trim(),same=!asked||asked===title.trim();
-    const top=el('div','row-a meta-a');top.append(el('b','grow-a',title),age(e.t));
+    const top=el('div','row-a meta-a'),short=el('b','grow-a',same?title:agentBrief(title,e.tag,now).title);
+    short.title=title;top.append(tagMark(e.tag,e.fyi?'note':'ask'),short,ageChip(e.t));
     const where=e.agent==='You'?'you':agentName(e.agent)+(e.device&&e.device!=='Unknown device'?' on '+e.device:'');
     box.append(top,el('div','from-a',same||e.agent==='You'?'From '+where:where+(e.fyi?' says:':' asks:')));
     if(!same)box.append(prose(asked,'said-a'));
@@ -1235,9 +1389,15 @@ function viewAgents(target,inboxOnly=false){
   // Everything open on a project, and the jots to read next. The lists load when they are asked for.
   const taskMark=p=>'<svg viewBox="0 0 24 24">'+agentTaskIcons[p.look.icon]+'</svg>';
   const taskState=p=>{
-    const d=agentDescribe({kind:'task',item:p},now,model.inbox),box=el('div','task-state-a'+(d.need?' need-a':''));
-    box.append(el('b','',d.need?d.act:d.state));
-    if(d.need)box.append(el('span','',d.state));
+    const box=el('div','task-state-a'),row=el('div','chips-a'),{text,color}=agentTag(p),stuck=agentStuck(p),due=p.threads.map(th=>agentDue(th.jot?.tags,now)).find(Boolean);
+    // One known only by its decisions has no state to tell.
+    if(p.list)return box;
+    const at=p.stage==='queued'?p.to:p.place==='You'?p.from:p.place;
+    row.append(chip(text,color));
+    if(at&&at!=='You')row.append(chip((['queued','handoff'].includes(p.stage)?'→ ':'')+at));
+    if(due)row.append(chip(due.text,due.late?'#ff8da0':'#ffc575'));
+    row.append(ageChip(p.t));box.append(row);
+    if(stuck)box.append(el('span','',stuck));
     return box;
   };
   const related=new Map();
@@ -1250,8 +1410,8 @@ function viewAgents(target,inboxOnly=false){
     jots.catch(()=>related.delete(tag));
     return jots;
   }
-  function jotList(p){
-    const box=el('div','jots-a'),seen=new Set();
+  function jotList(p,skip=[]){
+    const box=el('div','jots-a'),seen=new Set(skip);
     const group=(title,jots)=>{
       const fresh=jots.filter(j=>j.id&&!seen.has(j.id));
       if(!fresh.length)return;
@@ -1259,21 +1419,21 @@ function viewAgents(target,inboxOnly=false){
       for(const j of fresh){
         seen.add(j.id);
         const b=el('button','jot-row-a');b.type='button';b.title='Open this jot';
-        b.innerHTML=icon('open');b.append(el('span','cut-a grow-a',j.summary||j.name||j.title||'Jot '+j.id));
+        b.append(...jotWords(j.summary||j.name||j.title||'Jot '+j.id,j.tags,j.t||(j.updated||j.id)/1000,p.tag));
         b.onclick=()=>{hidePeek();openJotById(j.id);};
         box.append(b);
       }
     };
-    group('This task',[...p.threads.map(th=>({id:th.id,summary:th.title})),...p.asks.map(e=>({id:e.id,summary:agentTitle(e)})),
-      ...(p.work?.id?[{id:p.work.id,summary:p.work.summary}]:[])]);
+    group('This task',[...p.threads.map(th=>({id:th.id,summary:th.title,tags:th.jot?.tags,t:th.t})),...p.asks.map(e=>({id:e.id,summary:agentTitle(e),tags:e.jot?.tags,t:e.t})),
+      ...(p.work?.id?[{id:p.work.id,summary:p.work.summary,t:p.work.t}]:[])]);
     if(!p.tag)return box;
     const wait=el('div','sub-a','Loading more jots…');box.append(wait);
     relatedJots(p.tag).then(([open,recent])=>{wait.remove();group('Open work on '+p.name,open);group('Recent',recent);if(peek)placePeek();},
       ()=>{wait.textContent='Could not load more jots.';});
     return box;
   }
-  // THE HOVER CARD: a project's state and jots beside its marker. The view holds still while it is
-  // open and the marker slows down, so that it can be pointed at and the card can be reached.
+  // THE HOVER CARD beside what is pointed at: a project's state and jots, or a line on anything else. The
+  // map holds still while it is open, so that the card can be read and reached.
   function hidePeek(){
     if(!peek)return;
     clearTimeout(peek.timer);peek=null;card.hidden=true;card.replaceChildren();
@@ -1286,15 +1446,27 @@ function viewAgents(target,inboxOnly=false){
   }
   function showPeek(h,g){
     if(sheet)return;
-    if(peek?.id===h.item.key){clearTimeout(peek.timer);return;}
+    const id=h.kind+' '+(h.item?.key||''),d=agentDescribe(h,now,model.inbox,model.decisions);
+    if(peek?.id===id){clearTimeout(peek.timer);return;}
     hidePeek();
+    peek={id,timer:0,box:g.getBoundingClientRect(),brief:h.kind!=='task'};
+    card.classList.toggle('brief-a',peek.brief);
+    if(peek.brief){
+      card.append(el('b','',d.name));
+      if(d.act)card.append(el('span','sub-a'+(d.need?' need-a':' bad-a'),d.act));
+      if(d.state)card.append(el('span','sub-a',d.state));
+      for(const x of (h.kind==='pile'?h.item.list:[]).slice(0,4)){
+        const row=el('span','row-a pile-row-a');row.append(...jotWords(x.jot.summary||x.jot.name||'',x.jot.tags,x.t,x.tag));card.append(row);
+      }
+      card.hidden=false;placePeek();
+      return;
+    }
     const p=h.item,top=el('div','row-a head-a'),mark=el('span','badge-a task-badge-a');
-    peek={id:p.key,timer:0,box:g.getBoundingClientRect()};
     mark.innerHTML=taskMark(p);mark.style.setProperty('--g',p.look.color);
-    top.append(mark,el('b','grow-a cut-a',p.name),age(p.t));
-    const waits=agentDescribe(h,now,model.inbox).need,said=p.asks[0]?.question||p.threads[0]?.said||'';
+    top.append(mark,el('b','grow-a cut-a',p.name));
+    const waits=d.need,said=p.asks[0]?.question||p.threads[0]?.said||'';
     card.append(top,taskState(p));
-    if(said)card.append(el('div','line-a',said));
+    if(said||p.title&&p.title!==p.name)card.append(el('div','line-a',said||agentBrief(p.title,p.tag,now).title));
     const row=el('div','row-a acts-a');
     row.append(textButton(waits?'Answer':'Show details',()=>{hidePeek();sheet={kind:'task',item:p};renderSheet();},waits?'go-a':''));
     card.append(row,jotList(p));
@@ -1322,17 +1494,16 @@ function viewAgents(target,inboxOnly=false){
         row.append(tick,name);body.append(row);
       }
       if(health.stale)body.append(el('div','reason-a','The status feed is '+agentDuration(health.stale)+' old, so health is not shown.'));
-      body.append(el('div','sub-a','A project on a device that is not drawn is still in the project list. Devices no agent has used start unticked if they are network gear.'));
     }else if(kind==='you'||item.phone){
       const list=inboxFor(()=>true),need=list.filter(e=>!e.fyi).length;
       body.append(head('<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>',
         need?need+' waiting on you':'Nothing waiting on you',list.length>need?(list.length-need)+' to read, no answer needed':'','#ffc575'));
       for(const e of list)body.append(message(e));
-      if(!item?.phone)body.append(decisionList(decisionsFor(()=>true)));
+      if(!item?.phone)body.append(decisionList(decisionsFor(()=>true),6,true));
     }else if(kind==='station'){
       const s=item;
       body.append(head('<svg viewBox="0 0 24 24">'+(agentGlyphs[s.kind]||agentGlyphs.desktop)+'</svg>',s.name,
-        s.agents.length?s.agents.length+' agent'+(s.agents.length===1?'':'s'):agentKindNames[s.kind]||'','#8fa9f0'));
+        s.link?s.link.say:s.agents.length?s.agents.length+' agent'+(s.agents.length===1?'':'s'):agentKindNames[s.kind]||'','#8fa9f0'));
       const h=health.get(s.key);if(h)body.append(healthBox(h));
       for(const g of s.agents){
         const [st,text]=agentState(g,now),row=el('button','who-a '+st+'-a');
@@ -1373,9 +1544,10 @@ function viewAgents(target,inboxOnly=false){
       const mine=agentAsks(p,model.inbox);
       for(const e of inboxFor(e=>mine.includes(e)))body.append(message(e));
       for(const e of mine)ids.delete(e.id);
-      if(p.tag)body.append(decisionList(decisionsFor(d=>d.tag===p.tag),4));
+      const yours=p.tag?decisionsFor(d=>d.tag===p.tag):[];
+      body.append(decisionList(yours,4));
       for(const th of p.threads)if(ids.has(th.id))body.append(talk(th));
-      body.append(jotList(p));
+      body.append(jotList(p,yours.map(d=>d.id)));
     }
     pane.replaceChildren(body);pane.hidden=false;
     info();aim();
@@ -1393,10 +1565,13 @@ function viewAgents(target,inboxOnly=false){
     const id=h=>h.kind==='you'?'':h.item.key;
     return hits.find(x=>x.kind===h.kind&&id(x)===id(h))||h.kind==='task'&&hits.find(x=>x.kind==='task'&&x.item.family===h.item.family)||h;
   }
+  // The panel for a project in the list or for its decisions. What belongs to no project is in yours.
+  const openFor=p=>p.list&&!p.tag?{kind:'you'}:{kind:'task',item:p.list&&model.tasks.find(t=>t.family===p.tag)||p};
   function pick(target){
     const g=target.closest('[data-k]'),h=g?hits[+g.dataset.k]:over;
-    if(!h||h.help){goHome();return;}
-    sheet=h;over=null;renderSheet();
+    if(!h){goHome();return;}
+    // What was clicked is read in its panel, so the map may turn to it.
+    sheet=h.kind==='pile'?openFor(h.item):h;over=null;pace=pace||.25;renderSheet();
     if(pref.history&&h.kind==='agent')filter(h.item.key);
   }
   root.addEventListener('keydown',ev=>{if(ev.key==='Escape'){if(sheet)closeSheet();else if(lens)goHome();}});
@@ -1408,14 +1583,16 @@ function viewAgents(target,inboxOnly=false){
     if(withTop){
       const top=el('div','row-a meta-a');
       const who=th.holder&&!['You','todo'].includes(th.holder)?' · '+th.holder:'';
-      const stage=el('span','step-a');stage.style.color=agentStageColors[th.stage];stage.textContent=agentStages[th.stage]+who;
-      top.append(stage,el('b','grow-a cut-a',th.title),age(th.t));
+      const stage=chip(agentStages[th.stage]+who,agentStageColors[th.stage]);
+      const name=el('b','grow-a cut-a',agentBrief(th.title,th.tag,now).title);name.title=th.title;
+      top.append(name,stage,ageChip(th.t));
       body.append(top);
     }
     if(withReason&&th.stuck)body.append(el('div','reason-a',th.stuck));
     else if(!withReason&&th.stuck)body.append(el('div','said-a',th.stuck));
-    if(th.asked)body.append(el('div','line-a','You: '+th.asked));
-    if(th.said)body.append(el('div','line-a',(th.from||'Agent')+': '+th.said));
+    const line=(who,text)=>{const s=agentBrief(text,th.tag,now),d=el('div','line-a',who+': '+s.title);d.title=s.full;body.append(d);};
+    if(th.asked)line('You',th.asked);
+    if(th.said)line(th.from||'Agent',th.said);
     if(th.child)body.append(el('div','line-a','Todo: '+(th.child.summary||th.child.name||th.child.id)));
     const hops=th.trail.map(h=>h.who),shown=hops.slice(-6);
     if(hops.length>1){
@@ -1431,8 +1608,8 @@ function viewAgents(target,inboxOnly=false){
   // topic: the map turns and closes in until all of its stops stand apart, and the rest dims.
   const fleet=new Map(),space=find('.space-a'),reset=find('.reset-a'),painter=agentPainter(sky,find('.hits-a'));
   const calm=matchMedia('(prefers-reduced-motion:reduce)'),homeYaw=.35;
-  let scene=null,cam=null,yaw=homeYaw,pitch=null,pointed=null,framed='',focus=[],drag=null,ticks=0,last=0,frame=0,lens=null,wheeled=-1e4;
-  const topicOf=h=>h?.kind==='devices'?null:h?.kind==='task'?{family:h.item.family}:h?.kind==='station'?{body:h.item.key}:h?.kind==='agent'?{body:h.item.device.toLowerCase()}:null;
+  let scene=null,cam=null,yaw=homeYaw,pitch=null,pointed=null,framed='',focus=[],drag=null,far=null,ticks=0,life=0,rate=1,last=0,frame=0,lens=null,wheeled=-1e4;
+  const topicOf=h=>h?.kind==='devices'?null:h?.kind==='task'||h?.kind==='pile'&&h.item.tag?{family:h.item.family}:h?.kind==='pile'||h?.kind==='you'?{body:''}:h?.kind==='station'?{body:h.item.key}:h?.kind==='agent'?{body:h.item.device.toLowerCase()}:null;
   // A tall space looks down on the map more steeply than a wide one, so that the orbits fill either.
   const level=()=>Math.asin(Math.max(.42,Math.min(.87,scene.H/scene.W*.85))),room=()=>({right:sheet&&scene.W>760?394:0});
   // Pointing marks a topic after a moment, so crossing the list does not swing the map about.
@@ -1445,19 +1622,21 @@ function viewAgents(target,inboxOnly=false){
     if(!scene)return;
     const topic=pointed?.turn?pointed.topic:topicOf(sheet),next=JSON.stringify([topic,scene.W,scene.sig]);
     painter.focus(pointed?.topic||topic);
-    const bodies=topic?agentRelated(scene,topic):[scene.sun,...scene.bodies];
-    const moved=JSON.stringify(topic)!==JSON.stringify(JSON.parse(framed||'[null]')[0]),turned=topic&&moved;
+    // Your own panel goes with the whole map, and names each group of your decisions.
+    const whole=!topic||topic.body==='',bodies=whole?[scene.you,...scene.bodies]:agentRelated(scene,topic);
+    const moved=JSON.stringify(topic)!==JSON.stringify(JSON.parse(framed||'[null]')[0]),turned=!whole&&moved;
     if(moved)lens=null;
-    if(turned&&bodies.length>1)yaw=agentAim(bodies,[scene.sun,...scene.bodies],{yaw,pitch},scene.W,scene.H,{...room(),most:2.4}).yaw;
+    if(turned&&bodies.length>1)yaw=agentAim(bodies,[scene.you,...scene.bodies],{yaw,pitch},scene.W,scene.H,{...room(),most:2.4}).yaw;
     framed=next;
     // The top of each route has to fit as well.
-    focus=bodies.concat(scene.legs.filter(l=>!topic||(topic.family?l.family===topic.family:bodies.includes(l.a)&&bodies.includes(l.b)))
-      .map(l=>{const [x,y,z]=l.pts[l.pts.length>>1];return {x,y,z,r:0};}));
-    focus.most=topic?2.4:9;
-    reset.hidden=!topic&&!lens&&Math.abs(Math.sin((yaw-homeYaw)/2))<.02&&pitch===level();
+    focus=bodies.concat(scene.legs.filter(l=>whole||(topic.family?l.family===topic.family:bodies.includes(l.a)&&bodies.includes(l.b)))
+      .map(l=>{const [x,y,z]=l.pts[l.pts.length>>1];return {x,y,z,r:0};}),
+      bodies.includes(scene.you)?scene.piles.map(({at:[x,y,z]})=>({x,y,z,r:0})):[]);
+    focus.most=whole?9:2.4;
+    reset.hidden=whole&&!lens&&Math.abs(Math.sin((yaw-homeYaw)/2))<.02&&pitch===level();
   }
   // The natural view from this side, before any zooming in. It sways a little.
-  const natural=()=>agentFrame(focus,yaw+(calm.matches||drag?0:.07*Math.sin(ticks/9000)/(lens?.k||1)),pitch,scene.W,scene.H,{...room(),most:focus.most});
+  const natural=()=>agentFrame(focus,yaw+(calm.matches||drag?0:.07*Math.sin(ticks/9000)/Math.max(1,lens?.k||1)),pitch,scene.W,scene.H,{...room(),most:focus.most});
   function tick(t){
     if(disposed)return;
     frame=requestAnimationFrame(tick);
@@ -1465,16 +1644,18 @@ function viewAgents(target,inboxOnly=false){
     if(!scene||dt<(calm.matches&&!drag?250:24))return;
     last=t;
     const zooming=t-wheeled<700;
-    if(!calm.matches)ticks+=dt;
+    // It stops and slows down at once, and picks up again gently.
+    const want=peek?0:pace;
+    rate=want<rate?want:rate+(want-rate)*Math.min(1,dt/500);
+    if(!calm.matches){ticks+=dt*rate;life+=dt;}
     const goal=agentHold(natural(),lens);
     if(!cam||calm.matches)cam=goal;
-    else if(!peek||zooming){
+    else if(want||zooming||drag){
       const k=1-Math.exp(-dt/(drag?50:zooming?90:300));
       goal.yaw=cam.yaw+Math.atan2(Math.sin(goal.yaw-cam.yaw),Math.cos(goal.yaw-cam.yaw));
       for(const n in goal)cam[n]+=(goal[n]-cam[n])*k;
     }
-    const held=calm.matches?-1:peek?hits.findIndex(h=>h.item?.key===peek.id):hits.indexOf(over);
-    painter.draw(cam,ticks,dt,held);
+    painter.draw(cam,ticks,dt,life);
   }
   space.onpointerdown=ev=>{if(ev.button===0)drag={id:ev.pointerId,x:ev.clientX,y:ev.clientY,yaw,pitch,moved:false};};
   space.onpointermove=ev=>{
@@ -1483,7 +1664,7 @@ function viewAgents(target,inboxOnly=false){
       if(ev.pointerType!=='mouse'||ev.target.closest('[data-k]')||!scene)return;
       const b=space.getBoundingClientRect(),k=painter.route(ev.clientX-b.left,ev.clientY-b.top),h=k==null?null:hits[k];
       space.classList.toggle('on-a',!!h);
-      if(h!==over){over=h;info();spot(topicOf(h));}
+      if(h!==over){over=h;spot(topicOf(h));}
       return;
     }
     if(ev.pointerId!==drag.id)return;
@@ -1501,20 +1682,22 @@ function viewAgents(target,inboxOnly=false){
     if(by){ev.preventDefault();yaw+=by;reset.hidden=false;}
     if(ev.key==='+'||ev.key==='='||ev.key==='-'){ev.preventDefault();zoom(scene.W/2,scene.H/2,ev.key==='-'?.7:1.4);}
   };
-  // Scrolling closes in on what is under the pointer, and scrolling back leads out to the natural view.
+  // Scrolling closes in on what is under the pointer. Scrolling back leads out to the natural view, and on
+  // from there until the whole map is small.
   function zoom(x,y,by){
     if(!scene||!cam||drag)return;
     let depth=0,least=1e9;
-    for(const b of [scene.sun,...scene.bodies]){
+    for(const b of [scene.you,...scene.bodies]){
       const p=agentProject(cam,b.x,b.y,b.z),d=Math.hypot(p.x-x,p.y-y);
       if(d<least){least=d;depth=p.near;}
     }
     hidePeek();wheeled=performance.now();
-    lens=agentZoom(lens,cam,natural(),x,y,by,depth);aim();
+    const home=natural();far=agentFar(scene,home,room());
+    lens=agentZoom(lens,cam,home,x,y,by,depth,far);aim();
   }
   space.addEventListener('wheel',ev=>{
-    // At the natural view there is nothing to zoom out to, so the page scrolls.
-    if(!lens&&ev.deltaY>=0)return;
+    // All the way out, the page scrolls.
+    if(!ev.deltaY||ev.deltaY>0&&lens&&far&&lens.k<=far.k+.001)return;
     ev.preventDefault();
     const b=space.getBoundingClientRect(),d=ev.deltaY*(ev.deltaMode===1?33:ev.deltaMode===2?400:1);
     zoom(ev.clientX-b.left,ev.clientY-b.top,Math.exp(-Math.max(-240,Math.min(240,d))*(ev.ctrlKey?.01:.0022)));
@@ -1524,24 +1707,27 @@ function viewAgents(target,inboxOnly=false){
 
   // THE PROJECT LIST beside the map.
   function listFleet(){
-    const rows=agentFleet(model.tasks,model.decisions),box=find('.fleet-a'),next=JSON.stringify(rows.map(r=>[r.family,r.name,r.look.color,r.lines]));
-    for(const r of rows)fleet.set(r.family,r.item);
+    const rows=agentFleet(model.tasks,model.piles),box=find('.fleet-a'),next=JSON.stringify(rows.map(r=>[r.family,r.name,r.look.color,r.rank,r.lines,r.busy]));
+    for(const r of rows)fleet.set(r.family,r.item||r.pile);
     if(next===fleetSig)return;
     fleetSig=next;box.hidden=!rows.length;
     box.replaceChildren(el('h2','','Projects'));
     for(const r of rows){
+      if(r.rank===4&&!box.querySelector('.later-a')){const h=el('h2','later-a','Long term');h.title='Projects with decisions for you, when you have time';box.append(h);}
       const b=el('button','project-a'+(r.rank===3?' rest-a':'')),mark=el('span','badge-a task-badge-a'),text=el('span','grow-a');
       b.type='button';b.dataset.family=r.family;mark.innerHTML=taskMark(r);mark.style.setProperty('--g',r.look.color);
       text.append(el('b','cut-a',r.name));
-      for(const l of r.lines){const s=el('span','sub-a',l.text);if(l.color)s.style.setProperty('--c',l.color);text.append(s);}
+      text.append(...r.lines.map(l=>chip(l.text,l.color)));
       b.append(mark,text);
-      b.onclick=()=>{sheet={kind:'task',item:fleet.get(r.family)};over=null;renderSheet();};
+      if(r.busy){const g=el('span','');g.innerHTML=agentGears('An agent is working on this');g.style.color=r.look.color;b.append(g);}
+      b.onclick=()=>{sheet=openFor(fleet.get(r.family));over=null;renderSheet();};
       box.append(b);
     }
   }
   function drawSky(){
     const width=Math.round(space.clientWidth||root.clientWidth||800);
-    const out=agentSky(model,now,{width,height:space.clientHeight,kinds,order,names,was,health,show:drawn});
+    const out=agentSky(model,now,{width,height:space.clientHeight,kinds,makes,order,names,was,health,show:drawn,
+      net:network?agentNetwork(feed,inventory,now):null});
     hits=out.hits;
     if(out.sig===scene?.sig){scene.all=out.all;return;}
     const level0=pitch==null||scene&&pitch===level();
@@ -1648,7 +1834,7 @@ function viewAgents(target,inboxOnly=false){
     listFleet();
     drawSky();
     refreshSheet();
-    if(over&&!over.help)over=follow(over);
+    if(over)over=follow(over);
     info();
     if(!pref.history)return;
     stream(model.rows.filter(e=>!selected||selected===e.key||selected===e.targetKey||selected===e.shared?.key));
@@ -1667,13 +1853,16 @@ function viewAgents(target,inboxOnly=false){
       const reset=epoch!==data.epoch;
       if(reset){
         const origin=typeof stats==='undefined'?(await get('/stats')).server?.origin:stats.server?.origin;
-        const inventory=await get('/jots/by-name/home-inventory').catch(()=>null);
+        const listed=await get('/jots/by-name/home-inventory').catch(()=>null);
+        inventory=listed?.text||'';
         known=agentKnownTags((await get('/tags').catch(()=>({tags:[]}))).tags);
         const entries=typeof aclNow==='undefined'?[]:aclNow.entries;
-        hosts=agentHosts(inventory?.text||'',origin,data.host,entries);
-        kinds=agentKinds(inventory?.text||'');
-        watchFeed(agentFeedUrl(inventory?.text||''));
-        names=[...new Set(hosts.values())];
+        hosts=agentHosts(inventory,origin,data.host,entries);
+        kinds=agentKinds(inventory);
+        makes=agentMakes(inventory);
+        watchFeed(agentFeedUrl(inventory));
+        // A mesh satellite is drawn even when nobody wrote down its address.
+        names=[...new Set([...hosts.values(),...agentInventory(inventory).filter(([n,role])=>agentKind(n,role)==='satellite').map(([n])=>n)])];
       }
       const update=reset||++tries%5===0||data.events.some(e=>e.seq)||triage!==data.triage_start;
       if(update){
@@ -1727,7 +1916,7 @@ function viewAgents(target,inboxOnly=false){
     if(disposed||paused||!live||document.hidden||!error.hidden)return;
     const t=Date.now()+offset;
     root.querySelectorAll('.age-a').forEach(a=>{
-      a.textContent=a.dataset.timer==='true'?agentDuration(t-a.dataset.time):agentAge(t,+a.dataset.time);
+      a.textContent=a.dataset.timer==='true'?agentDuration(Math.max(1000,t-a.dataset.time)):agentAge(t,+a.dataset.time);
     });
   },1000);
   document.addEventListener('visibilitychange',poll);

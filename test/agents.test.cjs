@@ -10,12 +10,12 @@ const script = file => {
 };
 const names = 'agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,'+
     'agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,agentName,agentLetter,'+
-    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentHold,agentZoom,agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem';
+    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentHold,agentZoom,agentRelated,agentTokenAt,agentShapeKey,agentShapes,agentDevices,agentWire,agentFirefly,agentMakes,agentSweeps,agentGears,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem,agentFar,agentBrief,agentDue,agentDuration,agentAge,agentNetwork';
 const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,
     agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,
     agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentHold,agentZoom,
-    agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem} =
-    vm.runInNewContext(script('SynapseMap.h') + script('Agents.h') + '\n({'+names+'})',{URL,URLSearchParams});
+    agentRelated,agentTokenAt,agentShapeKey,agentShapes,agentDevices,agentWire,agentFirefly,agentMakes,agentSweeps,agentGears,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem,agentFar,agentBrief,agentDue,agentDuration,agentAge,agentNetwork} =
+    vm.runInNewContext(script('SynapseDevices.h') + script('SynapseMap.h') + script('Agents.h') + '\n({'+names+'})',{URL,URLSearchParams});
 
 const now = 4_000_000;
 function event(secondsAgo, kind, extra={}) {
@@ -280,7 +280,7 @@ test('a reply that was only saved can be sent from the jot, with or without more
 
 // Where each body lands on the screen, seen from one side.
 const shown = (sky,yaw,pitch=.5) => {
-    const all = [sky.sun,...sky.bodies], c = agentFrame(all,yaw,pitch,sky.W,sky.H);
+    const all = [sky.you,...sky.bodies], c = agentFrame(all,yaw,pitch,sky.W,sky.H);
     return all.map(b=>({b,...agentProject(c,b.x,b.y,b.z)}));
 };
 const numbers = v => {
@@ -313,21 +313,90 @@ test('the map shows each computer, its agents, a marker per task and what waits 
     assert.ok(agentSky(m,now,{width:380}).H>380);
 });
 
-test('a server is a planet, a laptop a large ship and the phone a small one', () => {
+test('each computer is drawn as what the inventory says it is', () => {
     const kinds = agentKinds('| **rack** | .5 | Home server |\n| **travel** | .6, 192.0.2.7 (VPN) | Laptop |\n| **disk** | .8 | Synology NAS |');
     const hosts = agentHosts('| **travel** | .6, 192.0.2.7 (VPN) | Laptop |','http://198.51.100.2:7700','rack');
     assert.equal(hosts.get('198.51.100.6'),'travel');
     assert.equal(hosts.get('192.0.2.7'),'travel');
     const sky = agentSky(agentModel([],now,60,[]),now,{width:900,kinds,names:['rack','travel','disk']});
-    const form = Object.fromEntries(sky.bodies.map(b=>[b.name,b.form])), size = Object.fromEntries(sky.bodies.map(b=>[b.name,b.r]));
-    assert.deepEqual(form,{Phone:'scout',rack:'planet',travel:'cruiser',disk:'ringed'});
-    assert.ok(size.travel>size.Phone*1.5);
-    for(const f of Object.values(agentForms))assert.ok(agentFormKey[f],f+' is in the key');
-    for(const [name,{v,f}] of Object.entries(agentShapes)){
-        assert.ok(agentHues[name]);
-        for(const c of v)numbers(plain(c));
-        assert.ok(f.every(q=>q.c.length>2&&q.c.every(i=>v[i])),name);
+    const kind = Object.fromEntries(sky.bodies.map(b=>[b.name,b.kind])), size = Object.fromEntries(sky.bodies.map(b=>[b.name,b.r]));
+    assert.deepEqual(kind,{Phone:'phone',rack:'server',travel:'laptop',disk:'nas'});
+    assert.ok(size.travel>size.Phone);
+});
+
+test('the inventory says which mark, maker and model a drawing carries', () => {
+    const makes = agentMakes('| Host | IP | Role |\n|---|---|---|\n| **rack** | .5 | Ubuntu Linux, home server |\n| **web box** | .6 | Windows. Apache |\n'+
+        '| **disk** | .8 | Synology DS920+, 2x1 GbE |\n| **desk** | .9 | Desktop, Win11, in a be quiet! tower |\n| Lenovo Slim | .10 | Laptop |\n| hub | .11 | Darwin |');
+    assert.deepEqual(plain(makes.get('rack')),{os:'linux',maker:'',model:''});
+    assert.deepEqual(plain(makes.get('web box')),{os:'windows',maker:'',model:''});
+    assert.deepEqual(plain(makes.get('disk')),{os:'',maker:'Synology',model:'DS920+'});
+    assert.deepEqual(plain(makes.get('desk')),{os:'windows',maker:'be quiet!',model:''});
+    assert.equal(makes.get('lenovo slim').maker,'Lenovo');
+    assert.equal(makes.get('hub').os,'');
+    const sky = agentSky(agentModel([],now,60,[]),now,{width:900,makes,kinds:new Map([['disk','nas']]),names:['disk']});
+    assert.equal(sky.bodies.find(b=>b.name==='disk').make.model,'DS920+');
+});
+
+test('every kind of computer has a drawing that fits its place on the map', () => {
+    for(const kind of Object.keys(agentDevices)){
+        for(const make of [{},{os:'linux',maker:'Synology',model:'DS920+'},{os:'windows',maker:'be quiet!',model:''}]){
+            const parts = agentShapes(kind,make);
+            assert.ok(parts.length,kind);
+            for(const {v,faces} of parts){
+                for(const c of v){numbers(plain(c));assert.ok(Math.hypot(...c)<36,kind+' '+c);}
+                assert.ok(faces.length);
+            }
+        }
+        if(kind!=='node')assert.ok(agentShapeKey[kind],kind+' is in the key');
     }
+    assert.notDeepEqual(plain(agentShapes('server',{os:'linux'})),plain(agentShapes('server',{os:'windows'})));
+});
+
+test('the light of a running task stays round its marker, and no two fly alike', () => {
+    const all = [];
+    for(const seed of [.1,.5,.9])for(let ms=0;ms<60000;ms+=130){
+        const at = plain(agentFirefly(seed,ms)), next = plain(agentFirefly(seed,ms+33));
+        numbers(at);
+        assert.ok(Math.hypot(...at)>.6&&Math.hypot(...at)<1.3,at.join(' '));
+        assert.ok(Math.hypot(...at.map((n,i)=>n-next[i]))<.3,'it never jumps');
+        all.push(at);
+    }
+    assert.ok(all.some(p=>p[2]>.5)&&all.some(p=>p[2]<-.5),'it passes in front and behind');
+    assert.notDeepEqual(plain(agentFirefly(.1,5000)),plain(agentFirefly(.5,5000)));
+});
+
+test('tidying up many jots at once is not work on their projects', () => {
+    const known = tags('app','site','docs','shop');
+    const running = ev => agentModel(ev,now,60,[],new Map(),[],[],[],known).tasks.filter(t=>t.stage==='running').map(t=>t.name).sort();
+    const write = (at,id,topic,extra={}) => event(at,'write',{id,seq:1000-at,agent:'claude',device:'desk',summary:'Edited',topic,...extra});
+    assert.deepEqual(plain(running([write(60,1,'app')])),['App']);
+    // Six jots within two minutes, or four projects.
+    assert.deepEqual(plain(running([1,2,3,4,5,6].map(i=>write(70-i,i,i%2?'app':'site')))),[]);
+    assert.deepEqual(plain(running(['app','site','docs','shop'].map((t,i)=>write(70-i,i+1,t)))),[]);
+    // Six versions of one jot are work on that jot.
+    assert.deepEqual(plain(running([1,2,3,4,5,6].map(i=>write(70-i,1,'app')))),['App']);
+});
+
+test('an agent is shown on the project it is on now', () => {
+    const known = tags('app','site');
+    const running = ev => agentModel(ev,now,60,[],new Map(),[],[],[],known).tasks.filter(t=>t.stage==='running').map(t=>t.name).sort();
+    const write = (at,id,topic,agent='claude') => event(at,'write',{id,seq:1000-at,agent,device:'desk',summary:'Edited',topic});
+    assert.deepEqual(plain(running([write(200,1,'app'),write(60,2,'site')])),['Site']);
+    // Back on the first one within minutes: two sessions side by side.
+    assert.deepEqual(plain(running([write(200,1,'app'),write(130,2,'site'),write(60,1,'app')])),['App','Site']);
+    assert.deepEqual(plain(running([write(200,1,'app'),write(60,2,'site','codex')])),['App','Site']);
+});
+
+test('the gears mesh: where they meet, a tooth of one faces a gap of the other', () => {
+    const svg = agentGears('Working'), [x1,y1,x2,y2] = [...svg.matchAll(/translate\(([\d.]+) ([\d.]+)\)/g)].flatMap(m=>[+m[1],+m[2]]);
+    const at = Math.atan2(y2-y1,x2-x1), far = Math.hypot(x2-x1,y2-y1);
+    const reach = (d,way) => Math.max(...d.split('Z')[0].slice(1).split('L').map(p=>p.split(' ').map(Number))
+        .filter(([x,y])=>Math.abs(Math.atan2(Math.sin(Math.atan2(y,x)-way),Math.cos(Math.atan2(y,x)-way)))<.16).map(p=>Math.hypot(...p)),0);
+    const [big,small] = [...svg.matchAll(/ d="([^"]+)"/g)].map(m=>m[1]);
+    assert.ok(reach(big,at)>7,'a tooth points at the small gear');
+    assert.ok(reach(small,at+Math.PI)<4,'which has a gap there');
+    assert.ok(Math.abs(far-6.5-4.33)<.1,'and they are one pitch apart');
+    assert.ok(!/NaN|undefined/.test(svg));
 });
 
 test('an old reply on a jot that no longer carries replied is not queued', () => {
@@ -350,6 +419,10 @@ test('a linked todo that someone has worked on is passed on, not stuck', () => {
     th = agentModel(ev,now,60,[],new Map(),[],jots,[{...todo,updated:filed+3600e6}]).threads.find(t=>t.id===13);
     assert.equal(th.stage,'passed');
     assert.equal(th.stuck,'');
+    // A day after its last edit nothing is on its way any more. One nobody touched still asks for you.
+    const later = todo => agentModel(ev,now+90000e3,60,[],new Map(),[],jots,[todo]).threads.find(t=>t.id===13);
+    assert.equal(later({...todo,updated:filed+3600e6}).stage,'done');
+    assert.match(later(todo).stuck,/Nothing picks those up/);
 });
 
 // Values from the vm have another realm's prototypes, so compare them as plain data.
@@ -398,13 +471,13 @@ test('anything on the map can be described, and says whether it needs you', () =
     const model = agentModel(ev,now,60,[]);
     const {hits} = agentSky(model,now,{width:900});
     const told = hits.map(h=>agentDescribe(h,now,model.inbox));
-    assert.ok(told.every(d=>d.name&&d.what&&d.state&&d.act));
-    assert.ok(told.every(d=>!/undefined|NaN/.test(JSON.stringify(d))));
+    assert.ok(told.every(d=>d.name&&(d.state||d.act)));
+    assert.ok(told.every(d=>!/undefined|NaN|Nothing needed/.test(JSON.stringify(d))));
+    assert.ok(told.every(d=>!d.need||d.act),'whatever needs you says what it needs');
     const by = name => told.find(d=>d.name===name);
-    assert.equal(by('Claude on build').act,'Nothing needed from you');
-    assert.match(by('Codex on build').state,/Which size\?/);
-    assert.match(by('Codex on build').act,/^Needs you/);
-    assert.match(by('You').state,/1 thing is waiting on you/);
+    assert.equal(by('Claude on build').act,'');
+    assert.match(by('Codex on build').act,/^Waits for your answer: Which size\?/);
+    assert.match(by('You').act,/1 thing waits for your answer/);
     assert.ok(hits.some(h=>h.kind==='task'&&h.item.stage==='yours'&&h.item.from==='build'));
     assert.ok(told.some(d=>d.name==='Your phone'));
 });
@@ -507,8 +580,9 @@ test('the project list has one row per project, the ones that need you first', (
     ];
     const jots = [{id:9,tags:['notify','app'],summary:'App icon',text:'claude: Which size?'}];
     const rows = agentFleet(agentModel(ev,now,60,jots,new Map(),[],jots,[],known).tasks);
-    assert.deepEqual(plain(rows.map(r=>[r.name,r.lines.map(l=>l.text)])),
-        [['App',['Needs your answer','Running on laptop']],['Docs',['Running on build']],['Site',['Quiet on laptop']]]);
+    // Work shows as gears, and a quiet project as its name alone.
+    assert.deepEqual(plain(rows.map(r=>[r.name,r.lines.map(l=>l.text),r.busy])),
+        [['App',['Needs you'],true],['Docs',[],true],['Site',[],false]]);
     assert.ok(rows.every(r=>r.look.color&&r.lines.every(l=>l.color)));
 });
 
@@ -587,7 +661,7 @@ test('any number of computers stays inside the map from every side', () => {
 
 test('zooming keeps what is under the pointer there, and zooming out ends at the natural view', () => {
     const sky = agentSky(agentModel([event(20,'start',{agent:'claude',device:'pc',task:'t',summary:'Busy'})],now,60,[]),now,{width:900,height:600});
-    const all = [sky.sun,...sky.bodies], home = () => agentFrame(all,.35,.5,sky.W,sky.H), near = (a,b,why) => assert.ok(Math.abs(a-b)<1e-6,why+' '+a+' '+b);
+    const all = [sky.you,...sky.bodies], home = () => agentFrame(all,.35,.5,sky.W,sky.H), near = (a,b,why) => assert.ok(Math.abs(a-b)<1e-6,why+' '+a+' '+b);
     const b = sky.bodies.at(-1), p = agentProject(home(),b.x,b.y,b.z);
     let lens = null, cam = home();
     for(let i=0;i<5;i++){
@@ -616,7 +690,7 @@ test('turning the map to a project sets its stops apart and closes in on them', 
     const known = tags('app');
     const ev = ['one','two','three','four','five','six'].map((device,i)=>event(3000-i*400,'write',{id:20+i,seq:i+1,agent:'claude',device,summary:i<3?'App step':'Step',topic:i<3?'app':''}));
     const sky = agentSky(agentModel(ev,now,60,[],new Map(),[],[],[],known),now,{width:900});
-    const stops = agentRelated(sky,{family:'app'}), all = [sky.sun,...sky.bodies];
+    const stops = agentRelated(sky,{family:'app'}), all = [sky.you,...sky.bodies];
     assert.deepEqual(plain(stops.map(b=>b.name)).sort(),['one','three','two']);
     const gap = c => {
         const at = stops.map(b=>agentProject(c,b.x,b.y,b.z));
@@ -634,4 +708,87 @@ test('a to-do ticked in a page does not put its last editor on the map', () => {
     const m = agentModel([event(5,'done',{id:7,seq:1,agent:'codex',device:'proxy',topic:'app',summary:'Fix it'})],now,60,[]);
     assert.equal(m.fleet.length,0);
     assert.equal(m.tasks.length,0);
+});
+
+test('a time says only as much as its age makes useful', () => {
+    const s = 1000, m = 60*s, h = 60*m, d = 24*h;
+    for(const [ms,text] of [[0,'0ms'],[999,'999ms'],[8*s,'8s'],[2*m+5*s,'2m 5s'],[4*m+59*s,'4m 59s'],[5*m+40*s,'5m'],[59*m+59*s,'59m'],
+        [h,'1h'],[h+4*m,'1h 4m'],[4*h+59*m,'4h 59m'],[5*h+59*m,'5h'],[23*h+59*m,'23h'],[d+20*h,'1d'],[400*d,'400d']])assert.equal(agentDuration(ms),text);
+    assert.equal(agentAge(now,now-90*s),'1m 30s ago');
+    assert.equal(agentAge(now,now),'now');
+});
+
+test('a jot in a list is a short title with its dates apart', () => {
+    const at = new Date('2026-05-04T10:00').getTime();
+    const brief = (text,project) => {const {title,chips} = agentBrief(text,project,at);return [title,...chips];};
+    assert.deepEqual(plain(brief('app: pick a name (merged, not pushed)','app')),['Pick a name']);
+    assert.deepEqual(plain(brief('App','app')),['App']);
+    assert.deepEqual(plain(brief('application form','app')),['Application form']);
+    assert.deepEqual(plain(brief('photoTool keeps its capitals','app')),['photoTool keeps its capitals']);
+    assert.deepEqual(plain(brief('Send the form by May 9th; the old one expired')),['Send the form','May 9']);
+    assert.deepEqual(plain(brief('Review from 2025-12-02')),['Review','Dec 2, 2025']);
+    assert.ok(brief('word '.repeat(60))[0].length<=73);
+    assert.equal(agentBrief('a  long\ntitle').full,'a long title');
+    const due = (...tags) => {const x = agentDue(tags,at);return x&&[x.text,x.late];};
+    assert.equal(due('todo'),null);
+    assert.equal(due('due:nonsense'),null);
+    assert.deepEqual(plain([due('due:2026-05-04'),due('due:2026-05-04t15:30'),due('due:2026-05-01'),due('due:2026-05-10')]),
+        [['Due today',true],['Due in 5h',true],['Overdue 2d',true],['Due in 6d',false]]);
+    assert.deepEqual(plain([due('due:2026-08-15'),due('due:2027-08-15t09:00')]),[['Due Aug 15',false],['Due Aug 15, 2027',false]]);
+});
+
+test('decisions for you are grouped by project, each with its icon', () => {
+    const jot = (id,summary,...more) => ({id,tags:['todo','for:human',...more],summary});
+    const owed = [jot(1,'Pick a name','app'),jot(2,'Pick a size','app'),jot(3,'Which one?')];
+    const ev = [event(20,'write',{id:12,seq:2,agent:'claude',device:'laptop',summary:'Site is up',topic:'site'})];
+    const model = agentModel(ev,now,60,[],new Map(),[],[],[],tags('app','site'),owed);
+    assert.deepEqual(plain(model.piles.map(g=>[g.name,g.list.length,g.look.icon in agentTaskIcons])),[['App',2,true],['Other',1,true]]);
+    assert.equal(model.piles[1].look.icon,'ask');
+    const rows = agentFleet(model.tasks,model.piles);
+    assert.deepEqual(plain(rows.map(r=>[r.name,r.lines.map(l=>l.text),r.rank===4])),[['Site',[],false],['App',['2 decisions'],true],['Other',['1 decision'],true]]);
+    const sky = agentSky(model,now,{width:900,height:600});
+    assert.deepEqual(plain(sky.hits.filter(h=>h.kind==='pile').map(h=>agentDescribe(h,now,model.inbox,model.decisions).state)),
+        ['2 decisions when you have time','1 decision when you have time']);
+    // They stand apart from each other and from the phone.
+    const at = [...sky.piles.map(g=>g.at),[sky.bodies[0].x,sky.bodies[0].y,sky.bodies[0].z]];
+    at.forEach((p,i)=>at.slice(0,i).forEach(q=>assert.ok(Math.hypot(p[0]-q[0],p[2]-q[2])>30)));
+});
+
+test('zooming out goes past the natural view until everything is small, and back without a jump', () => {
+    const sky = agentSky(agentModel([event(20,'start',{agent:'claude',device:'pc',task:'t',summary:'Busy'})],now,60,[]),now,{width:900,height:600});
+    const all = [sky.you,...sky.bodies], home = agentFrame(all,.35,.5,sky.W,sky.H), far = agentFar(sky,home,{right:0});
+    assert.ok(far.k<=.5&&far.k>.1);
+    let lens = null, cam = home;
+    const step = by => {
+        const a = agentProject(cam,0,0,0);
+        lens = agentZoom(lens,cam,home,700,80,by,0,far);cam = lens?agentHold(home,lens):home;
+        const b = agentProject(cam,0,0,0);
+        assert.ok(Math.hypot(a.x-b.x,a.y-b.y)<60);
+    };
+    for(let i=0;i<20;i++)step(.9);
+    assert.equal(lens.k,far.k);
+    for(const b of all){const p = agentProject(cam,b.x,b.y,b.z);assert.ok(p.x>0&&p.x<sky.W&&p.y>0&&p.y<sky.H);}
+    for(let i=0;i<20&&lens;i++)step(1.1);
+    assert.equal(lens,null);
+});
+
+test('the network view hangs everything on the router, with speeds from the feed or the inventory', () => {
+    const inventory = '| Host | IP | Role |\n|---|---|---|\n| **gate** | .1 | Router |\n| **pc** | .2 | Desktop. 10 GbE |\n| **box** | .3 | Linux server, 2x1 GbE |\n'+
+        '| **book** | .4 | Laptop |\n| **mesh** | .5 | Mesh satellite |\n| **far mesh** | .6 | Mesh satellite, 2.5 GbE |\n| **thing** | .7 | Gadget |';
+    const names = [...agentHosts(inventory,'http://10.0.0.9:1','box',[]).values()];
+    const feed = {checks:[],network:{internet:{down:1234,up:56,ping:7.6,at:now/1000-3600}},hosts:{box:{link:{mbps:2500,wired:true}}}};
+    const sky = net => agentSky(agentModel([event(20,'start',{agent:'claude',device:'pc',task:'t',summary:'Busy'})],now,60,[]),now,{width:1200,height:800,kinds:agentKinds(inventory),names,net});
+    const s = sky(agentNetwork(feed,inventory,now)), link = name => s.links.find(l=>l.b.name===name);
+    assert.equal(s.you.name,'gate');
+    assert.deepEqual([s.you.x,s.you.y,s.you.z],[0,0,0]);
+    assert.ok(s.links.every(l=>l.a===s.you)&&!s.tokens.length&&!s.piles.length);
+    assert.deepEqual(plain(['pc','box','book','mesh','far mesh','thing'].map(n=>[link(n).wired,link(n).lines.join()])),
+        [[true,'10 Gb/s'],[true,'2.5 Gb/s'],[false,'Wi-Fi'],[false,'mesh'],[true,'2.5 Gb/s'],[null,'']]);
+    assert.deepEqual(plain(link('The internet').lines),['1.2 Gb/s down','56 Mb/s up','8 ms']);
+    assert.match(agentDescribe({kind:'station',item:link('The internet').b},now,[]).state,/measured 1h ago/);
+    // Without a feed nothing is made up.
+    const blank = sky(agentNetwork(null,inventory,now)).links;
+    assert.deepEqual(plain(blank.find(l=>l.b.kind==='internet').lines),['not measured yet']);
+    assert.equal(blank.find(l=>l.b.name==='box').lines[0],'2 x 1 Gb/s');
+    assert.ok(!sky(null).links.length&&sky(null).you.you);
 });

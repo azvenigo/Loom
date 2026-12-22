@@ -2150,7 +2150,7 @@ R"HTML(
 
     <h3>Tabs</h3>
     <p><b>Synapse</b> - a 3D map of your computers and agents, with a colored marker for each project and the routes it takes between them.
-       Drag to turn it, scroll to zoom in on whatever is under the pointer, and click empty space to see the whole map again. Point at a project in the list to turn the map to its stops; point at a marker to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
+       Drag to turn it, scroll to zoom in on whatever is under the pointer, and click empty space to see the whole map again. It stops while you point at something, and a card shows how that is doing and what it needs. Point at a project in the list to turn the map to its stops; click anything to open it and reply. Turning gears and a circling light mean an agent is working. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
        <b>Waiting on you</b> lists what needs an answer, then the TODOs tagged <code>for:human</code>; answer or close each one there.
        <b>Devices</b> chooses which computers are drawn and shows how each one is doing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
@@ -5509,6 +5509,7 @@ function renderDetail(){
    frame; scroll position is kept only when the view didn't change, since jumping to the same
    scroll offset after switching views would be its own kind of glitch. */
 )HTML"
+#include "web/SynapseDevices.h"
 #include "web/SynapseMap.h"
 #include "web/Agents.h"
 R"HTML(

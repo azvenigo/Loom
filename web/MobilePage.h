@@ -269,6 +269,7 @@ function el(tag,cls,text){
   return node;
 }
 )HTML"
+#include "web/SynapseDevices.h"
 #include "web/SynapseMap.h"
 #include "web/Agents.h"
 R"HTML(

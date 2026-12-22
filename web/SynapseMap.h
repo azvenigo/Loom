@@ -1,20 +1,19 @@
-// The Synapse map: a chart of space in 3D, drawn on a canvas. Embedded in the page script before Agents.h.
+// The Synapse map: your computers in 3D, circling you, drawn on a canvas. Embedded in the page script
+// between SynapseDevices.h and Agents.h.
 R"AGENTS(
-// What a computer looks like in space, by its kind. A server is a world, a laptop travels.
-const agentForms={server:'planet',nas:'ringed',desktop:'station',laptop:'cruiser',phone:'scout',router:'gate',gadget:'rock',node:'rock'};
-const agentSizes={planet:32,ringed:27,station:33,cruiser:40,scout:22,gate:36,rock:13};
-const agentPhoneKey='jot mobile',agentTurn=Math.PI*2;
+const agentPhoneKey='jot mobile',agentNetKey='the internet',agentPhoneAt=-2.05;
 
-// THE SCENE: every body, project and route with its place in space, and nothing about the screen.
-// You are the sun, at the origin. x and z span the plane the orbits lie in, y is up.
-function agentSky(model,now,{width,height=0,kinds=new Map(),order=new Map(),names=[],was=null,health=new Map(),show={}}){
+// THE SCENE: every computer, project and route with its place in 3D, and nothing about the screen.
+// You are at the origin. x and z span the plane the orbits lie in, y is up. With net (see agentNetwork) it
+// is the network instead: the router takes the origin, and links take the place of projects and routes.
+function agentSky(model,now,{width,height=0,kinds=new Map(),makes=new Map(),order=new Map(),names=[],was=null,health=new Map(),show={},net=null}){
   const day=86400000,phone=width<560,W=width,grow=phone?1.55:1;
   // It takes the height it is given. Without one, the height follows from the width.
   const H=height>=200?height:phone?Math.round(Math.max(W*1.5,560)):Math.round(Math.min(Math.max(W*.62,560),820));
   const bodies=new Map(),hits=[];
   const hit=(kind,item,label,cls='')=>{hits.push({kind,item,label,cls});return hits.length-1;};
   const body=(name,key=name.toLowerCase(),kind=kinds.get(key)||agentKind(name))=>{
-    if(!bodies.has(key))bodies.set(key,{name,key,kind,form:agentForms[kind]||'station',agents:[],tasks:[],t:0});
+    if(!bodies.has(key))bodies.set(key,{name,key,kind,make:makes.get(key)||{},agents:[],tasks:[],t:0});
     return bodies.get(key);
   };
   const mobile=body('Phone',agentPhoneKey,'phone');
@@ -29,26 +28,33 @@ function agentSky(model,now,{width,height=0,kinds=new Map(),order=new Map(),name
     s.agents.push({key:f.key,agent:f.agent,device:f.device,mark:agentMark(f.agent),t:f.t,run,waits,task,
       color:task?.color||agentQuiet,doing:run||f,live,warm:age<1800000});
   }
-  const tasks=model.tasks.slice(0,phone?9:16);
+  const hub=net&&([...bodies.values()].find(b=>b.kind==='router')||body('Router','router','router'));
+  if(net)body('The internet',agentNetKey,'internet');
+  const tasks=net?[]:model.tasks.slice(0,phone?9:16);
   for(const p of tasks){
     for(const who of [p.place,p.from,p.to])if(who&&!['You','Jot mobile','Unknown device'].includes(who))body(who).t||=p.t;
     for(const th of p.threads)mobile.t=Math.max(mobile.t,th.t);
   }
-  // A body keeps its orbit for as long as the page is open: a newcomer takes the next one. Each is a
-  // golden angle on from the last, so any number of them spreads round the sun.
+  // A computer keeps its orbit for as long as the page is open: a newcomer takes the next one. Each is a
+  // golden angle on from the last, so any number of them spreads round you.
   const named=b=>names.includes(b.name),fresh=b=>now-b.t<day;
   // Network gear and unnamed addresses run no agents, so they are drawn only when one was there today,
   // or when you ask for them. Your own choice always wins.
   for(const b of bodies.values()){
     b.problems=health.get(b.key)?.problems||[];
-    b.drawn=b===mobile||(show[b.key]??(!['gate','rock'].includes(b.form)||b.agents.some(g=>now-g.t<day)));
+    b.drawn=b===mobile||(show[b.key]??(!['router','satellite','gadget','node'].includes(b.kind)||b.agents.some(g=>now-g.t<day)));
   }
-  const list=[mobile,...[...bodies.values()].filter(b=>b!==mobile&&b.drawn).sort((a,b)=>fresh(b)-fresh(a)||named(b)-named(a)||b.t-a.t).slice(0,phone?8:11).sort((a,b)=>named(b)-named(a))];
-  for(const b of list)if(b!==mobile&&!order.has(b.key))order.set(b.key,order.size);
-  for(const b of list){
-    const i=order.get(b.key)||0,far=b===mobile?112:b.form==='gate'?385:b.form==='rock'?350:[270,205,335][i%3];
-    const a=b===mobile?-2.05:.62+i*2.39996;
-    Object.assign(b,{i,far,a,r:agentSizes[b.form]*grow,x:Math.cos(a)*far,z:Math.sin(a)*far,y:b===mobile?20:[14,-16,26,-6,34][i%5]});
+  // The network shows everything the inventory lists, whatever you hid from the other view.
+  const drawn=b=>net?named(b):b.drawn,web=net&&bodies.get(agentNetKey);
+  const list=[mobile,...(web?[web]:[]),...[...bodies.values()].filter(b=>b!==mobile&&b!==hub&&drawn(b)).sort((a,b)=>fresh(b)-fresh(a)||named(b)-named(a)||b.t-a.t).slice(0,(phone?8:11)+(net?4:0)).sort((a,b)=>named(b)-named(a))];
+  for(const b of list)if(b!==mobile&&b!==web&&!order.has(b.key))order.set(b.key,order.size);
+  // The internet goes where the devices leave the most room.
+  const angle=b=>b===mobile?agentPhoneAt:.62+(order.get(b.key)||0)*2.39996,turns=list.filter(b=>b!==web).map(b=>(angle(b)%agentTurn+agentTurn)%agentTurn).sort((a,b)=>a-b);
+  const [,open]=turns.map((a,i)=>{const gap=(turns[i+1]??turns[0]+agentTurn)-a;return [gap,a+gap/2];}).reduce((a,b)=>b[0]>a[0]?b:a);
+  for(const b of hub?[hub,...list]:list){
+    const i=order.get(b.key)||0,far=b===hub?0:b===mobile?(net?190:128):b.kind==='internet'?330:b.kind==='router'?385:['gadget','node'].includes(b.kind)?350:[270,205,335][i%3];
+    const a=b===web?open:angle(b);
+    Object.assign(b,{i,far,a,r:agentDevices[b.kind].size*grow,x:Math.cos(a)*far,z:Math.sin(a)*far,y:b===hub?0:b===mobile?20:b.kind==='internet'?84:[14,-16,26,-6,34][i%5]});
     b.agents.sort((p,q)=>q.live-p.live||q.waits.length-p.waits.length||q.t-p.t);
     b.shown=b.agents.slice(0,5);
     b.live=b.agents.some(g=>g.live);b.warm=b.agents.some(g=>g.warm);b.wait=b.agents.some(g=>g.waits.length);
@@ -56,18 +62,25 @@ function agentSky(model,now,{width,height=0,kinds=new Map(),order=new Map(),name
     for(const g of b.shown)g.k=hit('agent',g,agentName(g.agent)+' on '+g.device,'agent-a');
   }
   mobile.waiting=model.inbox.filter(e=>!e.fyi&&['notify','stuck'].includes(e.kind)).length;mobile.wait=!!mobile.waiting;mobile.warm=now-mobile.t<1800000;
-  const sun={you:true,name:'You',key:'',x:0,y:0,z:0,r:27*grow,tasks:[],waiting:model.inbox.filter(e=>!e.fyi).length};
-  sun.k=hit('you',null,sun.waiting?sun.waiting+' waiting on you':'Nothing waiting on you','body-a');
+  const you={you:true,name:'You',key:'',x:0,y:0,z:0,r:27*grow,tasks:[],waiting:model.inbox.filter(e=>!e.fyi).length};
+  if(!net)you.k=hit('you',null,you.waiting?you.waiting+' waiting on you':'Nothing waiting on you','body-a');
+  // Your decisions circle you, one marker for each project, and leave the side where the phone is free.
+  const piles=net?[]:model.piles.slice(0,phone?9:14).map((g,n,all)=>{
+    const gap=1.05,a=agentPhoneAt+gap+(all.length>1?n/(all.length-1):.5)*(agentTurn-2*gap),far=you.r+(n%2?74:44)*Math.min(grow,1.2);
+    return {...g,pile:true,home:you,at:[Math.cos(a)*far,n%2?-16:10,Math.sin(a)*far],k:hit('pile',g,g.look.name+': '+g.list.length+(g.list.length===1?' decision':' decisions'),'task-a')};
+  });
+  you.later=piles.reduce((n,g)=>n+g.list.length,0);
+  const links=net?list.map(b=>b.link={a:hub,b,...net.of(b)}):[];
   // A conversation reaches you on your phone. Anything else waits at the centre.
   const at=new Map(list.map(b=>[b.key,b]));
-  const point=(who,p)=>!who?null:who==='You'?(p.threads.length?mobile:sun):at.get(who.toLowerCase());
-  // ROUTES. One curve per hop a project made or is making, over the plane and clear of the sun.
+  const point=(who,p)=>!who?null:who==='You'?(p.threads.length?mobile:you):at.get(who.toLowerCase());
+  // ROUTES. One curve per hop a project made or is making, over the plane and clear of the centre.
   const legs=[],lanes=new Map(),tokens=[],places=new Map(),families=new Map();
   const curve=(a,b,lane)=>{
     const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,b.y-a.y,dz)||1,mx=(a.x+b.x)/2,mz=(a.z+b.z)/2;
     let nx=-dz/len,nz=dx/len;
     if(nx*mx+nz*mz<0){nx=-nx;nz=-nz;}
-    const near=Math.min(a.far||0,b.far||0)<150,side=len*(near?.12:.3-.1*Math.min(1,Math.hypot(mx,mz)/200))+lane*20,lift=len*.2+lane*13;
+    const near=Math.min(a.far||0,b.far||0)<170,side=len*(near?.12:.3-.1*Math.min(1,Math.hypot(mx,mz)/200))+lane*20,lift=len*.2+lane*13;
     const qx=mx+nx*side,qy=(a.y+b.y)/2+lift,qz=mz+nz*side,pts=[];
     for(let i=0;i<=48;i++){
       const u=i/48,v=1-u,q=(p,c,r)=>v*v*p+2*u*v*c+u*u*r,x=q(a.x,qx,b.x),y=q(a.y,qy,b.y),z=q(a.z,qz,b.z);
@@ -101,7 +114,7 @@ function agentSky(model,now,{width,height=0,kinds=new Map(),order=new Map(),name
         running?leg(trail.filter(h=>h.who!==p.place).at(-1)?.who||'You',p.place,p):null;
       const home=point(p.place,p),flying=!!way&&['queued','handoff'].includes(p.stage);
       if(!home)continue;
-      const token={p,family,home,waits,stuck,running,flying,way,k:hit('task',p,p.name+': '+agentStages[p.stage]+(p.title&&p.title!==p.name?', '+p.title:''),
+      const token={p,family,home,waits,stuck,running,flying,way,seed:(tokens.length*.618+.21)%1,k:hit('task',p,p.name+': '+agentStages[p.stage]+(p.title&&p.title!==p.name?', '+p.title:''),
         'task-a'+(stuck?' stuck-a':waits?' wait-a':running?' live-a':p.stage==='done'?' rest-a':''))};
       if(way)way.k=token.k;
       tokens.push(token);
@@ -115,13 +128,14 @@ function agentSky(model,now,{width,height=0,kinds=new Map(),order=new Map(),name
     for(let i=1;i<trail.length;i++)leg(trail[i-1].who,trail[i].who,parts[0],true);
     for(const l of legs)if(l.family===family&&l.k==null)l.k=(tokens.find(t=>t.p===l.p)||tokens.find(t=>t.family===family))?.k;
   }
-  for(const b of [sun,...list])for(const run of [true,false]){
+  for(const b of [you,...list])for(const run of [true,false]){
     const ring=b.tasks.filter(t=>t.running===run);
     ring.forEach((t,n)=>Object.assign(t,{n,m:ring.length,ring:b.r+(run?17:30)*grow}));
   }
-  const sig=JSON.stringify([W,H,list.map(s=>[s.key,s.kind,s.wait,s.problems,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.color])]),
-    tokens.map(({p,stuck})=>[p.key,p.stage,p.from,p.to,p.name,p.title,p.look.color,stuck]),legs.map(l=>[l.family,l.a.key,l.b.key,l.past]),model.inbox.map(e=>[e.id,e.fyi])]);
-  return {W,H,phone,grow,sun,bodies:list,all:[...bodies.values()].filter(b=>b!==mobile),legs,tokens,hits,sig,places};
+  const sig=JSON.stringify([W,H,list.map(s=>[s.key,s.kind,s.make,s.wait,s.problems,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.color])]),
+    tokens.map(({p,stuck})=>[p.key,p.stage,p.from,p.to,p.name,p.title,p.look.color,stuck]),legs.map(l=>[l.family,l.a.key,l.b.key,l.past]),model.inbox.map(e=>[e.id,e.fyi]),
+    piles.map(g=>[g.tag,g.look.color,g.look.icon,g.list.map(d=>d.id)]),links.map(l=>[l.b.key,l.wired,l.lines])]);
+  return {W,H,phone,grow,you:hub||you,bodies:list,all:[...bodies.values()].filter(b=>b!==mobile&&b.key!==agentNetKey),legs,tokens,piles,links,hits,sig,places,net:!!net};
 }
 // Where a project's marker is at a moment: circling where it is worked on, parked where it is quiet or
 // waits, or on its way.
@@ -162,8 +176,8 @@ function agentPoint(c,x,y,near){
   const cy=Math.cos(c.yaw),sy=Math.sin(c.yaw),cp=Math.cos(c.pitch),sp=Math.sin(c.pitch),Z=near*cp-up*sp;
   return [c.x+X*cy+Z*sy,c.y+up*cp+near*sp,c.z+Z*cy-X*sy];
 }
-// ZOOMING IN. A lens enlarges the natural view k times and holds one point in space at one place on
-// the screen, so the map also turns about that point. No lens is the natural view.
+// ZOOMING. A lens enlarges the natural view k times and holds one point in space at one place on the
+// screen, so the map also turns about that point. No lens is the natural view. Below 1 it shrinks it.
 function agentHold(c,lens){
   if(!lens)return c;
   c.zoom*=lens.k;
@@ -172,14 +186,25 @@ function agentHold(c,lens){
   return c;
 }
 // The next lens when the view is scrolled by a factor at x, y. c is what is on the screen now, home the
-// natural view. On the way out the map drifts back, so that it arrives there without a jump.
-function agentZoom(lens,c,home,x,y,by,near){
-  const from=lens?.k||1,k=Math.min(8,from*by);
-  if(k<=1.03)return null;
+// natural view. On the way back to it the map drifts, so that it arrives there without a jump. Past it,
+// the whole map comes into view, up to far: {k,x,y}, where the origin is then on the screen.
+function agentZoom(lens,c,home,x,y,by,near,far={k:1}){
+  const from=lens?.k||1,k=Math.max(Math.min(1,far.k),Math.min(8,from*by));
+  if(from>1&&by<1&&k<=1.03||from<1&&by>1&&k>=.97||k===1)return null;
+  if(k<1){
+    const p=agentProject(home,0,0,0),part=(1-k)/(1-far.k);
+    return {k,x:p.x+(far.x-p.x)*part,y:p.y+(far.y-p.y)*part,at:[0,0,0]};
+  }
   const at=agentPoint(c,x,y,near);
   if(k>=from)return {k,x,y,at};
   const p=agentProject(home,...at),part=(from-k)/(from-1);
   return {k,x:x+(p.x-x)*part,y:y+(p.y-y)*part,at};
+}
+// How far out that is: the whole map in half the room, or half the natural view if that is less.
+function agentFar(scene,home,o){
+  const all=agentFrame([scene.you,...scene.bodies],home.yaw,home.pitch,scene.W,scene.H,{...o,most:2.4}),k=Math.min(.5,all.zoom*.5/home.zoom);
+  const w=scene.W-(o.right||0),p=agentProject(all,0,0,0);
+  return {k,x:w/2+(p.x-w/2)*.5,y:scene.H/2+(p.y-scene.H/2)*.5};
 }
 // Turn the map so that what matters stands apart, in front, with nothing over it.
 function agentAim(focus,all,from,W,H,o){
@@ -203,96 +228,30 @@ function agentAim(focus,all,from,W,H,o){
 // What belongs to a topic: a project's stops, or a computer and everything that leads to it.
 function agentRelated(scene,{family,body}){
   const out=new Set();
-  if(body!=null)for(const b of [scene.sun,...scene.bodies])if(b.key===body)out.add(b);
-  for(const l of scene.legs)if(family?l.family===family:l.a.key===body||l.b.key===body){out.add(l.a);out.add(l.b);}
+  if(body!=null)for(const b of [scene.you,...scene.bodies])if(b.key===body)out.add(b);
+  for(const l of [...scene.legs,...scene.links])if(family?l.family===family:l.a.key===body||l.b.key===body){out.add(l.a);out.add(l.b);}
   if(family)for(const t of scene.tokens)if(t.family===family)out.add(t.home);
-  if(out.size===1)out.add(scene.sun);
+  if(family&&scene.piles.some(g=>g.tag===family))out.add(scene.you);
+  if(out.size===1)out.add(scene.you);
+  // The other view has no such thing: all of it, then.
+  if(!out.size)for(const b of [scene.you,...scene.bodies])out.add(b);
   return [...out];
 }
 
-// SHAPES: corners and faces. u runs over a shape, and its two colors blend along it.
-const agentShapes=(()=>{
-  const make=build=>{
-    const v=[],f=[];
-    const loft=(n,rings,{at=[0,0,0],glow=0,axis='x',u=[0,1]}={})=>{
-      const base=v.length,lo=rings[0][0],hi=rings.at(-1)[0];
-      for(const [x,w,h=w,lift=0] of rings)for(let i=0;i<n;i++){
-        const a=(i+.5)*agentTurn/n,p=[x,Math.sin(a)*h+lift,Math.cos(a)*w],q=axis==='y'?[p[1],p[0],p[2]]:p;
-        v.push(q.map((c,j)=>c+at[j]));
-      }
-      const shade=j=>u[0]+(u[1]-u[0])*(rings[j][0]-lo)/((hi-lo)||1);
-      for(let j=1;j<rings.length;j++)for(let i=0;i<n;i++){
-        const a=base+(j-1)*n+i,b=base+(j-1)*n+(i+1)%n;
-        f.push({c:[a,b,b+n,a+n],u:(shade(j-1)+shade(j))/2,glow});
-      }
-      f.push({c:Array.from({length:n},(_,i)=>base+i),u:u[0],glow},{c:Array.from({length:n},(_,i)=>base+(rings.length-1)*n+i),u:u[1],glow});
-    };
-    const plate=(points,u=0,glow=0)=>{const b=v.length;v.push(...points);f.push({c:points.map((_,i)=>b+i),u,glow});};
-    const wheel=(R,r,n,m,upright)=>{
-      const b=v.length;
-      for(let i=0;i<n;i++)for(let j=0;j<m;j++){
-        const a=i*agentTurn/n,e=(j+.5)*agentTurn/m,d=R+Math.cos(e)*r,h=Math.sin(e)*r;
-        v.push(upright?[h,Math.sin(a)*d,Math.cos(a)*d]:[Math.cos(a)*d,h,Math.sin(a)*d]);
-      }
-      for(let i=0;i<n;i++)for(let j=0;j<m;j++){
-        const p=(i+1)%n,q=(j+1)%m;
-        f.push({c:[b+i*m+j,b+p*m+j,b+p*m+q,b+i*m+q],u:Math.abs(i/n*2-1),glow:i%4===0&&j===0?1:0});
-      }
-    };
-    build({loft,plate,wheel,v,f});
-    return {v,f};
-  };
-  return {
-    cruiser:make(({loft,plate})=>{
-      loft(8,[[-42,9,8],[-32,13,10],[-8,12,9],[16,9,7],[38,5.5,5],[54,1.5,1.8]]);
-      loft(4,[[-36,6,3,11],[-26,7,6,12],[-6,6,5,11],[8,3,2,9]],{u:[.1,.6]});
-      loft(4,[[-28,4.5,3,20],[-17,3.5,2.5,20]],{u:[.7,1]});loft(4,[[-17,3,1,20.5],[-16.2,3,1,20.5]],{glow:1});
-      for(const s of [-1,1]){
-        loft(6,[[-34,3,3],[-28,4.5,4.5],[2,4.5,4.5],[10,1.5,1.5]],{at:[0,-3,s*17],u:[.2,.9]});
-        plate([[-26,-2,s*11],[-26,-2,s*15],[0,-2,s*15],[6,-2,s*8]],.3);
-        plate([[-40,2,s*9],[-52,3,s*28],[-42,3,s*28],[-20,1,s*11]],.1);
-      }
-      for(const [y,z] of [[-3,-6],[-3,6],[5,0]]){loft(8,[[-49,5],[-42,3.6]],{at:[0,y,z],u:[0,.1]});loft(8,[[-49.6,3.8],[-49,3.8]],{at:[0,y,z],glow:2});}
-    }),
-    scout:make(({loft,plate})=>{
-      loft(6,[[-16,5,4],[-6,7,5],[10,4.5,3.4],[25,.7,.7]]);
-      loft(4,[[-2,2.6,1.6,5],[8,1.4,1,4]],{glow:1});
-      for(const s of [-1,1])plate([[-14,0,s*5],[-20,1,s*19],[-12,1,s*19],[6,0,s*5]],.25);
-      plate([[-16,4,0],[-21,13,0],[-15,13,0],[-4,4,0]],.4);
-      loft(6,[[-19,3.6],[-16,3]],{u:[0,0]});loft(6,[[-19.5,2.8],[-19,2.8]],{glow:2});
-    }),
-    station:make(({loft,wheel})=>{
-      wheel(27,4.2,24,6);
-      loft(8,[[-17,3],[-12,7],[8,7],[13,4],[24,1]],{axis:'y'});loft(8,[[-3,8.4],[0,8.4]],{axis:'y',glow:1});
-      loft(4,[[-24,1.6],[24,1.6]],{u:[.4,.4]});
-      loft(4,[[-24,1.6],[24,1.6]],{axis:'y',u:[.4,.4],at:[0,0,0]});
-    }),
-    gate:make(({loft,wheel})=>{
-      wheel(33,2.6,32,4,true);
-      for(let i=0;i<8;i++){const a=i*agentTurn/8;loft(4,[[-5,3.4],[5,3.4]],{at:[0,Math.sin(a)*33,Math.cos(a)*33],u:[0,1]});}
-    }),
-    rock:make(({v,f})=>{
-      const n=9,m=6;
-      for(let j=0;j<=m;j++)for(let i=0;i<n;i++){
-        const a=i*agentTurn/n,e=j*Math.PI/m,r=12*(1+.2*Math.sin(i*2.3+j*4.1)*Math.sin(e)+.12*Math.cos(i*5.1-j*1.7)*Math.sin(e));
-        v.push([Math.sin(e)*Math.cos(a)*r*1.25,Math.cos(e)*r*.85,Math.sin(e)*Math.sin(a)*r]);
-      }
-      for(let j=0;j<m;j++)for(let i=0;i<n;i++)f.push({c:[j*n+i,j*n+(i+1)%n,(j+1)*n+(i+1)%n,(j+1)*n+i],u:j/m,glow:0});
-    })
-  };
-})();
-const agentHues={cruiser:['#6a3dff','#38d6ff'],scout:['#ff5fb0','#ffc575'],station:['#3f6bff','#7ff0ff'],gate:['#7d5cff','#2fe0d0'],rock:['#5866a0','#a9b8e8']};
-const agentWorlds=[['#0a2478','#1277dc','#2fe0c8','#e6fbff'],['#2a0f6e','#7a2fe0','#ff6fcf','#ffe3fb'],['#043c58','#0fa58f','#a8f07a','#f4ffe0'],['#101c6b','#4a5cff','#9fb4ff','#ffffff']];
-const agentRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+// The light that flies round a project while an agent works on it. Its orbit keeps leaning another way, so
+// it never repeats. x and y are in radii of that orbit; z above 0 is in front.
+function agentFirefly(seed,ms){
+  const t=ms/1000+seed*97,a=t*2.9+.9*Math.sin(t*.83+seed*5),r=1+.16*Math.sin(t*1.9+seed*3);
+  const lean=.55+.5*Math.sin(t*.41+seed*7),way=seed*agentTurn+t*.27+.6*Math.sin(t*.19),x=Math.cos(a)*r,z=Math.sin(a)*r,y=z*Math.sin(lean);
+  return [x*Math.cos(way)-y*Math.sin(way),x*Math.sin(way)+y*Math.cos(way),z*Math.cos(lean)];
+}
+
+const agentWide=mbps=>mbps>=10000?4.2:mbps>=2500?3.2:mbps>=1000?2.3:1.6;
 
 // THE PAINTER draws a scene on the canvas and lays an unseen button over each thing that can be opened.
 function agentPainter(canvas,layer){
-  const ctx=canvas.getContext('2d'),globes=new Map(),pictures=new Map(),labels=new Map(),lags=new Map();
+  const ctx=canvas.getContext('2d'),pictures=new Map(),labels=new Map();
   let scene=null,buttons=[],family='',body=null,lit=null;
-  const stars=Array.from({length:460},(_,i)=>{
-    const y=1-2*(i+.5)/460,a=i*2.39996+Math.sin(i*12.9)*3,r=Math.sqrt(1-y*y),m=Math.abs(Math.sin(i*78.233)*43758.5)%1;
-    return [Math.cos(a)*r,y,Math.sin(a)*r,m];
-  });
   const picture=(path,color,wide)=>{
     const id=color+path;
     if(!pictures.has(id)){
@@ -311,145 +270,118 @@ function agentPainter(canvas,layer){
     g.addColorStop(0,on(strength));g.addColorStop(.4,on(strength*.32));g.addColorStop(1,on(0));disc(x,y,r,g);
   };
   const line=points=>{ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));};
-  // A loop round a body, or the part of it in front of or behind the body.
-  const loop=(c,o,r,tilt=0,half=0)=>{
-    ctx.beginPath();
-    let on=false;
-    const mid=half&&agentProject(c,o.x,o.y,o.z).near;
-    for(let i=0;i<=72;i++){
-      const a=i*agentTurn/72,p=agentProject(c,o.x+Math.cos(a)*r,o.y+Math.sin(a)*r*tilt,o.z+Math.sin(a)*r);
-      if(half&&(p.near-mid)*half<0){on=false;continue;}
-      if(on)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y);
-      on=true;
-    }
-    ctx.stroke();
-  };
-  function solid(c,b,shape,{turn=0,size=1,dim=1}){
-    const {v,f}=agentShapes[shape],[h0,h1]=agentHues[shape].map(agentRgb),ct=Math.cos(turn),st=Math.sin(turn);
-    const world=v.map(([x,y,z])=>[b.x+(x*ct-z*st)*size,b.y+y*size,b.z+(x*st+z*ct)*size]),seen=world.map(p=>agentProject(c,...p));
-    const len=Math.hypot(b.x,b.y,b.z)||1,eye=[Math.sin(c.yaw)*Math.cos(c.pitch),Math.sin(c.pitch),Math.cos(c.yaw)*Math.cos(c.pitch)];
-    const lamp=[-b.x/len,-b.y/len+.75,-b.z/len],ll=Math.hypot(...lamp);
-    const faces=f.map(q=>({q,near:q.c.reduce((s,i)=>s+seen[i].near,0)/q.c.length})).sort((p,q)=>p.near-q.near);
-    ctx.lineJoin='round';
-    for(const {q} of faces){
-      const [p0,p1,p2]=[world[q.c[0]],world[q.c[1]],world[q.c[2]]],e=[0,1,2].map(i=>p1[i]-p0[i]),g=[0,1,2].map(i=>p2[i]-p0[i]);
-      let n=[e[1]*g[2]-e[2]*g[1],e[2]*g[0]-e[0]*g[2],e[0]*g[1]-e[1]*g[0]];
-      const nl=Math.hypot(...n)||1,front=n[0]*eye[0]+n[1]*eye[1]+n[2]*eye[2]<0?-1/nl:1/nl;
-      n=n.map(k=>k*front);
-      const light=Math.max(0,(n[0]*lamp[0]+n[1]*lamp[1]+n[2]*lamp[2])/ll),shine=light**6*.35;
-      const color=q.glow===2?[215,245,255]:q.glow?[255,232,170]:h0.map((k,i)=>Math.min(255,((k+(h1[i]-k)*q.u)*(.26+.92*light)+255*shine)*dim));
-      ctx.fillStyle=ctx.strokeStyle='rgb('+color.map(Math.round)+')';ctx.lineWidth=.7;
-      line(q.c.map(i=>seen[i]));ctx.closePath();ctx.fill();ctx.stroke();
-      if(!q.glow){ctx.strokeStyle='rgba(190,225,255,.16)';ctx.lineWidth=.6;ctx.stroke();}
-    }
-  }
-  // A world is lit point by point from its own surface, with its lamp at the centre of the map.
-  function surface(b){
-    const w=192,h=96,out=new Uint8Array(w*h*4),colors=(b.form==='ringed'?['#33207f','#5e6bff','#8fd8ff','#f3eaff']:agentWorlds[b.i%agentWorlds.length]).map(agentRgb),seed=b.i*17.3+3;
-    const hash=(x,y,z)=>{const s=Math.sin(x*127.1+y*311.7+z*74.7+seed)*43758.5453;return s-Math.floor(s);},mix=(a,c,t)=>a+(c-a)*t;
-    const noise=(x,y,z)=>{
-      const i=Math.floor(x),j=Math.floor(y),k=Math.floor(z),s=t=>t*t*(3-2*t),u=s(x-i),v=s(y-j),q=s(z-k),l=n=>mix(mix(hash(i,j,k+n),hash(i+1,j,k+n),u),mix(hash(i,j+1,k+n),hash(i+1,j+1,k+n),u),v);
-      return mix(l(0),l(1),q);
-    };
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-      const a=x*agentTurn/w,e=(y+.5)*Math.PI/h,px=Math.sin(e)*Math.cos(a),py=Math.cos(e),pz=Math.sin(e)*Math.sin(a);
-      let n=0;
-      for(let o=0,s=2.2,g=.52;o<4;o++,s*=2.1,g*=.5)n+=noise(px*s+9,py*s+9,pz*s+9)*g;
-      if(b.form==='ringed')n=.5+.36*Math.sin(py*13+n*3.2);else n=Math.max(0,Math.min(1,(n-.3)*2.3));
-      if(b.form!=='ringed'&&Math.abs(py)>.86)n=Math.min(1,n+(Math.abs(py)-.86)*7);
-      const t=n*2.999,i=Math.floor(t),at=(y*w+x)*4;
-      for(let j=0;j<3;j++)out[at+j]=mix(colors[i][j],colors[i+1][j],t-i);
-      out[at+3]=n>.42&&hash(x,y,5)>.955?255:0;     // towns, seen by night
-    }
-    return out;
-  }
-  function globe(c,b,p,ms,dim){
-    let g=globes.get(b.key);
-    if(!g){g={canvas:document.createElement('canvas'),map:surface(b)};globes.set(b.key,g);}
-    const r=b.r*p.s,d=Math.max(12,Math.min(280,Math.round(r*2*Math.min(devicePixelRatio||1,1.5)))),k=g.canvas.getContext('2d');
-    if(g.canvas.width!==d){g.canvas.width=g.canvas.height=d;g.image=k.createImageData(d,d);}
-    const px=g.image.data,R=d/2,cy=Math.cos(c.yaw),sy=Math.sin(c.yaw),cp=Math.cos(c.pitch),sp=Math.sin(c.pitch);
-    const len=Math.hypot(b.x,b.y,b.z)||1;
-    let lx=-b.x/len+sy*cp*.62,ly=-b.y/len+sp*.62,lz=-b.z/len+cy*cp*.62;
-    const ll=Math.hypot(lx,ly,lz)||1;lx/=ll;ly/=ll;lz/=ll;
-    const spin=ms/90000*agentTurn;
-    for(let y=0,at=0;y<d;y++)for(let x=0;x<d;x++,at+=4){
-      const X=(x+.5)/R-1,up=1-(y+.5)/R,q=X*X+up*up;
-      if(q>=1){px[at+3]=0;continue;}
-      const near=Math.sqrt(1-q),wy=up*cp+near*sp,Z=near*cp-up*sp,wx=X*cy+Z*sy,wz=Z*cy-X*sy;
-      const u=(Math.atan2(wz,wx)+spin)/agentTurn,m=((Math.min(95,Math.acos(Math.max(-1,Math.min(1,wy)))/Math.PI*96)|0)*192+(((u-Math.floor(u))*192)|0)%192)*4;
-      const l=wx*lx+wy*ly+wz*lz,day=Math.max(0,Math.min(1,l*1.25+.12)),rim=(1-near)**3*(.35+day),town=b.live&&g.map[m+3]&&day<.35?170*(1-day/.35):0;
-      const lum=(.13+1.02*day)*dim;
-      px[at]=g.map[m]*lum+rim*70+town;px[at+1]=g.map[m+1]*lum+rim*150+town*.85;px[at+2]=g.map[m+2]*lum+rim*230+town*.45;
-      px[at+3]=Math.min(1,(1-Math.sqrt(q))*R)*255;
-    }
-    k.putImageData(g.image,0,0);
-    ctx.drawImage(g.canvas,p.x-r,p.y-r,r*2,r*2);
-  }
+  const orbit=(c,r)=>{line(Array.from({length:73},(_,i)=>agentProject(c,Math.cos(i*agentTurn/72)*r,0,Math.sin(i*agentTurn/72)*r)));ctx.stroke();};
   const important=o=>!lit||lit.has(o);
-  function drawBody(c,b,p,ms){
-    const r=b.r*p.s,on=important(b),dim=(b.live||b.warm||b.wait?1:.72)*(on?1:.45);
-    ctx.globalAlpha=on?1:.55;
-    const hue=b.form==='planet'?agentWorlds[b.i%agentWorlds.length][1]:b.form==='ringed'?'#7c86ff':agentHues[b.form][1];
-    glow(p.x,p.y,r*2.3,hue,b.live?.5:.22);
-    if(b.form==='planet')globe(c,b,p,ms,dim);
-    else if(b.form==='ringed'){
-      const bands=half=>[1.42,1.52,1.62,1.76,1.86].forEach((k,i)=>{ctx.strokeStyle=['#8f7bff','#b9a8ff','#7fd9ff','#d7c8ff','#6f8cff'][i]+(i===2?'66':'c8');ctx.lineWidth=Math.max(.8,b.r*.075*p.s);loop(c,b,b.r*k,.34,half);});
-      bands(-1);globe(c,b,p,ms,dim);bands(1);
-    }else if(b.form==='cruiser'||b.form==='scout'){
-      const turn=b.a+Math.PI/2,size=b.r/(b.form==='cruiser'?44:21),back=(b.form==='cruiser'?50:19)*size,x=Math.cos(turn),z=Math.sin(turn);
-      // Its drive burns while something is active there.
-      if(b.live||b.wait){
-        const long=back*(1.5+.12*Math.sin(ms/70)),a=agentProject(c,b.x-x*back,b.y,b.z-z*back),e=agentProject(c,b.x-x*(back+long),b.y,b.z-z*(back+long));
-        const g=ctx.createLinearGradient(a.x,a.y,e.x,e.y),w=6*size*p.s,l=Math.hypot(e.x-a.x,e.y-a.y)||1,nx=-(e.y-a.y)/l*w,ny=(e.x-a.x)/l*w;
-        g.addColorStop(0,'rgba(235,250,255,.95)');g.addColorStop(.25,'rgba(80,200,255,.65)');g.addColorStop(1,'rgba(120,80,255,0)');
-        line([{x:a.x+nx,y:a.y+ny},e,{x:a.x-nx,y:a.y-ny}]);ctx.fillStyle=g;ctx.fill();
-      }
-      solid(c,b,b.form,{turn,size,dim});
-    }else{
-      const turn=b.form==='station'?ms/26000*agentTurn:b.form==='gate'?b.a:ms/60000*agentTurn;
-      if(b.form==='gate')glow(p.x,p.y,r*.95,'#6f7dff',.35+.08*Math.sin(ms/900));
-      solid(c,b,b.form,{turn,size:b.r/(b.form==='rock'?13:b.form==='gate'?36:31),dim});
-    }
-    const R=r+7;
-    if(b.wait)ring(p.x,p.y,R+2*Math.sin(ms/330),'#ffc575',2);
-    else if(b.live)for(let i=0;i<3;i++)ring(p.x,p.y,R,'#58f2c8',1.6,ms/2600+i*agentTurn/3,ms/2600+i*agentTurn/3+1.2);
+  // A computer always shows its front, a little from the side, and sways enough to look solid.
+  function drawBody(c,b,p,ms,life){
+    if(b.kind==='internet'){drawGlobe(c,b,p,ms);return;}
+    const {turn,hues}=agentDevices[b.kind],r=b.r*p.s,k=b.r/30,on=important(b)?1:.45;
+    const a=c.yaw+turn+.2*Math.sin(ms/6400+b.i*1.7),ca=Math.cos(a)*k,sa=Math.sin(a)*k;
+    ctx.globalAlpha=on;glow(p.x,p.y,r*1.9,hues[1],b.live?.55:.18);
+    ctx.globalAlpha=on*(b.live||b.wait?1:b.warm?.85:.62);
+    agentWire(ctx,agentShapes(b.kind,b.make),([x,y,z])=>agentProject(c,b.x+x*ca+z*sa,b.y+y*k,b.z+z*ca-x*sa),
+      {hues,px:k*p.s,live:b.live,life,top:p.y-r,low:p.y+r});
+    ctx.globalAlpha=on;
+    if(b.wait)ring(p.x,p.y,r+7+2*Math.sin(life/330),'#ffc575',2);
     ctx.globalAlpha=1;
   }
-  // You: the sun, wound round with threads.
-  function drawSun(c,s,p,ms){
-    const r=s.r*p.s;
-    glow(p.x,p.y,r*5.2,'#7d5cff',.5);glow(p.x,p.y,r*2.7,'#2fb8ff',.55);
-    const g=ctx.createRadialGradient(p.x-r*.3,p.y-r*.35,r*.1,p.x,p.y,r);
-    g.addColorStop(0,'#ffffff');g.addColorStop(.32,'#a9e4ff');g.addColorStop(.68,'#4f7dff');g.addColorStop(1,'#7b3dff');disc(p.x,p.y,r*.86,g);
-    ctx.lineWidth=1;
-    for(let i=0;i<7;i++){
-      const a=i*Math.PI/7+ms/42000*agentTurn;
-      ctx.strokeStyle=i%2?'rgba(150,235,255,.55)':'rgba(214,170,255,.55)';ctx.beginPath();
-      for(let j=0;j<=48;j++){
-        const e=j*agentTurn/48,q=agentProject(c,Math.cos(e)*Math.cos(a)*s.r,Math.sin(e)*s.r*.96,Math.cos(e)*Math.sin(a)*s.r);
-        if(j)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);
+  // The internet: a globe of meridians and parallels that turns slowly.
+  function drawGlobe(c,b,p,ms){
+    const r=b.r*p.s,on=important(b)?1:.45,spin=ms/52000*agentTurn,[top,low]=agentDevices.internet.hues;
+    ctx.globalAlpha=on;glow(p.x,p.y,r*2,low,.45);disc(p.x,p.y,r*.97,'rgba(9,14,52,.84)');ctx.lineWidth=1.3;
+    const curve=at=>{
+      const q=Array.from({length:41},(_,j)=>{const [x,y,z]=at(j*agentTurn/40);return agentProject(c,b.x+x*b.r,b.y+y*b.r,b.z+z*b.r);});
+      for(const front of [false,true]){
+        ctx.globalAlpha=on*(front?.9:.2);ctx.beginPath();
+        q.forEach((m,j)=>{const n=q[j+1];if(n&&(m.near>p.near)===front){ctx.moveTo(m.x,m.y);ctx.lineTo(n.x,n.y);}});
+        ctx.stroke();
       }
-      ctx.stroke();
-    }
-    if(s.waiting)ring(p.x,p.y,r+8+2.5*Math.sin(ms/350),'#ffc575',2.6);
-    ctx.textAlign='center';ctx.fillStyle='#0a1040';ctx.font='700 '+Math.max(11,Math.round(r*(s.waiting?.95:.5)))+'px Geist,system-ui,sans-serif';
-    ctx.fillText(s.waiting||'You',p.x,p.y+r*(s.waiting?.34:.17));
+    };
+    for(let i=0;i<5;i++){const a=spin+i*Math.PI/5;ctx.strokeStyle=i%2?top:'#a78bff';curve(t=>[Math.cos(t)*Math.cos(a),Math.sin(t),Math.cos(t)*Math.sin(a)]);}
+    for(const y of [-.6,0,.6]){const e=Math.sqrt(1-y*y);ctx.strokeStyle='#5fb8ff';curve(t=>[Math.cos(t)*e,y,Math.sin(t)*e]);}
+    ctx.globalAlpha=1;
   }
-  // A project: its icon and color in a dark lens, and a rim that says how it is doing.
-  function drawToken(t,p,ms){
+  // You: a ball wound of threads, with the number of things that wait on you.
+  function drawYou(c,s,p,ms,life){
+    const r=s.r*p.s,g=ctx.createRadialGradient(p.x-r*.3,p.y-r*.35,r*.1,p.x,p.y,r);
+    glow(p.x,p.y,r*2.6,'#7d5cff',.5);
+    g.addColorStop(0,'#2b3aa0');g.addColorStop(1,'#0b1038');disc(p.x,p.y,r*.94,g);
+    for(let i=0;i<11;i++){
+      // Each thread is a loop round the ball. The half at the back shows through.
+      const y=1-2*(i+.5)/11,e=Math.sqrt(1-y*y),a=i*2.39996+ms/38000*agentTurn,n=[Math.cos(a)*e,y,Math.sin(a)*e];
+      const l=Math.hypot(n[0],n[2])||1,u=[-n[2]/l,0,n[0]/l],v=[n[1]*u[2],n[2]*u[0]-n[0]*u[2],-n[1]*u[0]],mid=agentProject(c,0,0,0).near;
+      const thread=Array.from({length:49},(_,j)=>{const w=j*agentTurn/48;return agentProject(c,...[0,1,2].map(q=>(u[q]*Math.cos(w)+v[q]*Math.sin(w))*s.r));});
+      ctx.strokeStyle=['#8ff0ff','#ff9be6','#b99bff'][i%3];ctx.lineWidth=1.2;
+      for(const front of [false,true]){
+        ctx.globalAlpha=front?.8:.22;ctx.beginPath();
+        thread.forEach((q,j)=>{const w=thread[j+1];if(w&&(q.near>mid)===front){ctx.moveTo(q.x,q.y);ctx.lineTo(w.x,w.y);}});
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha=1;
+    if(s.waiting)ring(p.x,p.y,r+7+2*Math.sin(life/330),'#ffc575',2.4);
+    disc(p.x,p.y,r*.58,'rgba(9,13,46,.86)');
+    ctx.textAlign='center';ctx.fillStyle=s.waiting?'#ffd79a':'#f4f7ff';ctx.font='700 '+Math.max(11,Math.round(r*(s.waiting?.82:.42)))+'px Geist,system-ui,sans-serif';
+    ctx.fillText(s.waiting||'You',p.x,p.y+r*(s.waiting?.29:.15));
+  }
+  // The part of a firefly and its tail that is behind what it circles, or in front of it.
+  const fly=(x,y,r,seed,life,front)=>{
+    for(let i=16;i>=0;i--){
+      const [u,v,z]=agentFirefly(seed,life-i*24),k=1-i/17;
+      if(z>0!==front)continue;
+      if(i)disc(x+u*r,y+v*r,.5+1.4*k,`rgba(214,255,110,${(k*k*.7).toFixed(3)})`);
+      else{glow(x+u*r,y+v*r,12,'#dcff7a',.95);disc(x+u*r,y+v*r,2.4,'#fbffe6');}
+    }
+  };
+  // A project: its icon and color in a dark lens. A firefly means work, a rim says anything else.
+  function drawToken(t,p,life){
     const r=t.size,c=t.p.look.color,s=t.stuck?'#ff6b81':agentStageColors[t.p.stage],rest=t.p.stage==='done';
     ctx.globalAlpha=family?(t.family===family?1:.13):important(t.home)?(rest?.82:1):.3;
     if(!rest||t.family===family)glow(p.x,p.y,r*2.3,c,.55);
+    if(t.running)fly(p.x,p.y,r+7,t.seed,life,false);
     disc(p.x,p.y,r,'#080c28');ring(p.x,p.y,r-1,c,2);stamp(agentTaskIcons[t.p.look.icon],c,p.x,p.y,r*1.25);
-    if(t.running)for(let i=0;i<2;i++)ring(p.x,p.y,r+3.2,s,1.8,ms/500+i*Math.PI,ms/500+i*Math.PI+1.9);
-    else if(!rest)ring(p.x,p.y,r+3.2+(t.waits||t.stuck?Math.sin(ms/300):0),s,2);
+    if(!rest&&!t.running)ring(p.x,p.y,r+3.2+(t.waits||t.stuck?Math.sin(life/300):0),s,2);
+    if(t.running)fly(p.x,p.y,r+7,t.seed,life,true);
     if(t.stuck||t.waits){
       disc(p.x+r*.85,p.y-r*.85,7.5,s);ctx.fillStyle='#0a0e2c';ctx.font='800 11px Geist,system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(t.stuck?'!':'?',p.x+r*.85,p.y-r*.85+4);
     }
     ctx.globalAlpha=1;
   }
-  function drawLeg(c,l,ms){
+  // What a project wants you to decide some time: its icon, quieter than a project at work, and how many.
+  function drawPile(g,p){
+    const r=g.size,c=g.look.color;
+    ctx.globalAlpha=family?(g.tag===family?1:.13):important(g.home)?.95:.3;
+    glow(p.x,p.y,r*1.9,c,.28);disc(p.x,p.y,r,'#080c28');ring(p.x,p.y,r-.8,c+'b0',1.5);stamp(agentTaskIcons[g.look.icon],c,p.x,p.y,r*1.2);
+    ctx.textAlign='center';
+    if(g.list.length>1){
+      disc(p.x+r*.85,p.y-r*.85,7,'#c9b8ff');ctx.fillStyle='#0a0e2c';ctx.font='800 10.5px Geist,system-ui,sans-serif';ctx.fillText(String(g.list.length),p.x+r*.85,p.y-r*.85+3.8);
+    }
+    ctx.globalAlpha=1;
+  }
+  // Their names, those in front first. One that would cover another marker or name is left out.
+  function namePiles(piles,s){
+    if(body!==''&&s<1.5)return;
+    const taken=piles.map(g=>[g,g.p.x-g.size,g.p.y-g.size,g.size*2,g.size*2]);
+    ctx.font='500 12px Geist,system-ui,sans-serif';ctx.lineWidth=4;ctx.lineJoin='round';ctx.textAlign='center';ctx.strokeStyle='rgba(6,8,28,.85)';
+    for(const g of [...piles].sort((a,b)=>b.p.near-a.p.near)){
+      const w=ctx.measureText(g.look.name).width+6,x=g.p.x,y=g.p.y+g.size+14;
+      if(family&&g.tag!==family||taken.some(([o,l,t,a,b])=>o!==g&&x-w/2<l+a&&x+w/2>l&&y-11<t+b&&y+3>t))continue;
+      taken.push([null,x-w/2,y-11,w,14]);ctx.globalAlpha=important(g.home)||family?1:.3;
+      ctx.strokeText(g.look.name,x,y);ctx.fillStyle=g.look.color;ctx.fillText(g.look.name,x,y);
+    }
+    ctx.globalAlpha=1;
+  }
+  // A connection: solid for a cable, the thicker the faster, and dashed for Wi-Fi.
+  function drawLink(c,l){
+    const a=agentProject(c,l.a.x,l.a.y,l.a.z),b=agentProject(c,l.b.x,l.b.y,l.b.z),g=ctx.createLinearGradient(a.x,a.y,b.x,b.y),d=Math.hypot(b.x-a.x,b.y-a.y)||1;
+    const cut=(p,q,r)=>({x:p.x+(q.x-p.x)*Math.min(.45,r/d),y:p.y+(q.y-p.y)*Math.min(.45,r/d)}),ends=[cut(a,b,l.a.r*a.s+4),cut(b,a,l.b.r*b.s+4)];
+    const k=!lit||lit.has(l.a)&&lit.has(l.b)?1:.15,wide=l.wired?agentWide(l.mbps):1.6;
+    g.addColorStop(0,'#8a68ff');g.addColorStop(1,l.color);ctx.strokeStyle=g;ctx.lineCap='round';line(ends);
+    if(l.wired){ctx.globalAlpha=k*.22;ctx.lineWidth=wide+7;ctx.stroke();}
+    else ctx.setLineDash(l.wired===false?[7,7]:[1.5,6]);
+    ctx.globalAlpha=k*(l.wired==null?.6:.95);ctx.lineWidth=wide;ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;
+  }
+  function drawLeg(c,l,life){
     const seen=l.pts.map(p=>agentProject(c,...p)),on=family?l.family===family:!lit||lit.has(l.a)&&lit.has(l.b)&&(l.a.key===body||l.b.key===body);
     l.seen=on?seen:null;
     const k=on?1:.1,[a,b]=[seen[0],seen.at(-1)],g=ctx.createLinearGradient(a.x,a.y,b.x,b.y);
@@ -460,7 +392,7 @@ function agentPainter(canvas,layer){
       g.addColorStop(0,l.color+'40');g.addColorStop(1,l.color);
       ctx.strokeStyle=g;ctx.globalAlpha=k*.2;ctx.lineWidth=8;ctx.stroke();
       ctx.globalAlpha=k*.95;ctx.lineWidth=1.8;ctx.stroke();
-      ctx.strokeStyle='#ffffff';ctx.globalAlpha=k*.85;ctx.lineWidth=2.8;ctx.setLineDash([.1,17]);ctx.lineDashOffset=-ms/42%17.1;ctx.stroke();
+      ctx.strokeStyle='#ffffff';ctx.globalAlpha=k*.85;ctx.lineWidth=2.8;ctx.setLineDash([.1,17]);ctx.lineDashOffset=-life/42%17.1;ctx.stroke();
     }
     ctx.setLineDash([]);
     // Which way it went.
@@ -469,15 +401,16 @@ function agentPainter(canvas,layer){
     line([{x:q.x+Math.cos(h)*e,y:q.y+Math.sin(h)*e},{x:q.x+Math.cos(h+2.5)*e,y:q.y+Math.sin(h+2.5)*e},{x:q.x+Math.cos(h-2.5)*e,y:q.y+Math.sin(h-2.5)*e}]);ctx.fill();
     ctx.globalAlpha=1;
   }
-  // What a body's label says: its name, then the projects there and how each is doing.
+  // What a label says: the computer, then only what is happening there or needs you. A quiet project has
+  // its icon, and its name when it is pointed at.
   function words(b){
     const out=[[b.you?'You':b.name,'#f4f7ff','600 14.5px Geist,system-ui,sans-serif',18]],small='500 12px Geist,system-ui,sans-serif';
+    if(scene.net)return out.concat((b.link?.lines||[]).map(t=>[t,b.link.color,small,15]));
     if(b.problems?.length)out.push([b.problems.length+(b.problems.length===1?' problem':' problems'),'#ff8da0',small,15]);
-    const show=b.tasks.filter(t=>t.p.stage!=='done'||t.family===family),quiet=b.tasks.filter(t=>!show.includes(t));
-    const state=t=>t.stuck?'stuck, needs you':t.waits?'needs your answer':t.running?'running':agentStages[t.p.stage].toLowerCase();
-    for(const t of show.slice(0,3))out.push([t.p.name+' · '+state(t),t.p.look.color,small,15]);
-    if(show.length>3)out.push(['and '+(show.length-3)+' more','#aab8dc',small,15]);
-    if(quiet.length&&!family)out.push(['Quiet: '+quiet.map(t=>t.p.name).join(', '),'#8f9dc4',small,15]);
+    const show=b.tasks.filter(t=>t.p.stage!=='done'||t.family===family);
+    for(const t of show.slice(0,3))out.push([t.p.name+(t.stuck||t.waits?' needs you':''),t.p.look.color,small,15]);
+    if(show.length>3)out.push(['+'+(show.length-3),'#aab8dc',small,15]);
+    if(b.later)out.push([b.later+(b.later===1?' decision':' decisions'),'#c9b8ff',small,15]);
     return out;
   }
   const fitted=(text,font,max)=>{
@@ -491,11 +424,11 @@ function agentPainter(canvas,layer){
     const cover=(x,y,w,h,own)=>taken.reduce((s,[X,Y,WW,HH,b])=>b===own?s:s+Math.max(0,Math.min(x+w,X+WW)-Math.max(x,X))*Math.max(0,Math.min(y+h,Y+HH)-Math.max(y,Y)),0)+
       (Math.max(0,8-x)+Math.max(0,x+w+8-scene.W))*h*3+(Math.max(0,4-y)+Math.max(0,y+h+4-scene.H))*w*3;
     for(const {p,b} of [...spots.values()].sort((m,n)=>important(n.b)-important(m.b)||n.b.tasks.length-m.b.tasks.length)){
-      if(b.you&&!b.tasks.length)continue;
+      if(b.you&&!b.tasks.length&&!b.later)continue;
       const text=words(b).map(([t,c,f,h])=>[fitted(t,f,max),c,f,h]);
       let w=0,h=0;
       for(const [t,,f,k] of text){ctx.font=f;w=Math.max(w,ctx.measureText(t).width);h+=k;}
-      const r=b.r*p.s+(b.tasks.length?12:6),low=b.shown?.length?26:0,was=labels.get(b.key)||{side:0};
+      const r=b.r*p.s+(b.later?62*p.s:b.tasks.length?12:6),low=b.shown?.length?26:0,was=labels.get(b.key)||{side:0};
       const sides=[[-w/2,r+low],[r+8,-h/2],[-r-8-w,-h/2],[-w/2,-r-h-4]];
       let best=0,least=1e12;
       sides.forEach(([x,y],i)=>{const s=cover(p.x+x,p.y+y,w,h,b)+i*90-(i===was.side?700:0);if(s<least){least=s;best=i;}});
@@ -534,31 +467,19 @@ function agentPainter(canvas,layer){
       if(held)buttons.find(b=>b.getAttribute('aria-label')===held)?.focus({preventScroll:true});
     },
     // The topic to pick out; everything else dims.
-    focus(topic){family=topic?.family||'';body=topic?.body??null;lit=topic&&scene?new Set(agentRelated(scene,topic)):null;},
+    focus(topic){family=topic?.family||'';body=topic?.body??null;lit=topic&&topic.body!==''&&scene?new Set(agentRelated(scene,topic)):null;},
     // The project whose route passes under a point, if any.
     route(x,y){
       let best=null,least=9;
       for(const l of scene?.legs||[])for(const p of l.seen||[]){const d=Math.hypot(p.x-x,p.y-y);if(d<least){least=d;best=l;}}
       return best?best.k:null;
     },
-    // k is what is pointed at. It and everything circling with it run at a quarter of the speed: each
-    // place has a clock that falls behind, so nothing jumps when the pointer leaves.
-    draw(c,ms,dt,k=-1){
-      const placeOf=t=>t.flying?'fly '+t.p.key:t.home.key,own=key=>ms-(lags.get(key)||0);
-      if(k>=0){
-        const token=scene.tokens.find(t=>t.k===k),b=[scene.sun,...scene.bodies].find(b=>b.k===k||(b.shown||[]).some(g=>g.k===k)),key=token?placeOf(token):b?.key;
-        if(key)lags.set(key,(lags.get(key)||0)+dt*.75);
-      }
+    // Two clocks. ms moves things about and slows down when the pointer is near, so that they can be read
+    // and caught. life runs on, for what shows that work is going on.
+    draw(c,ms,dt,life=ms){
       const q=canvas.width/scene.W,{W,H,grow}=scene;
       ctx.setTransform(q,0,0,q,0,0);ctx.clearRect(0,0,W,H);
-      const cy=Math.cos(c.yaw),sy=Math.sin(c.yaw),cp=Math.cos(c.pitch),sp=Math.sin(c.pitch);
-      for(const [x,y,z,m] of stars){
-        const X=x*cy-z*sy,Z=x*sy+z*cy,up=y*cp-Z*sp,near=Z*cp+y*sp;
-        if(near>-.15)continue;
-        ctx.globalAlpha=.25+m*.7;ctx.fillStyle=m>.8?'#a9d4ff':'#ffffff';
-        const s=m>.93?1.9:m>.6?1.3:.9;ctx.fillRect(W/2-X/near*W*.62,H*.5+up/near*W*.62,s,s);
-      }
-      // The chart: bearings from the centre, the orbits, and how far each body is above or below the plane.
+      // Bearings from the centre, the orbits, and how far each computer is above or below their plane.
       ctx.lineWidth=1;ctx.globalAlpha=lit?.5:1;
       ctx.strokeStyle='rgba(110,150,255,.09)';ctx.beginPath();
       for(let i=0;i<24;i++){
@@ -568,24 +489,24 @@ function agentPainter(canvas,layer){
       ctx.stroke();
       for(const b of scene.bodies){
         const on=lit&&lit.has(b);
-        ctx.strokeStyle=on?'rgba(150,200,255,.5)':'rgba(110,160,255,.2)';loop(c,scene.sun,b.far);
+        if(!scene.net){ctx.strokeStyle=on?'rgba(150,200,255,.5)':'rgba(110,160,255,.2)';orbit(c,b.far);}
         const p=agentProject(c,b.x,b.y,b.z),e=agentProject(c,b.x,0,b.z);
         ctx.strokeStyle='rgba(150,200,255,.4)';ctx.setLineDash([2,3]);line([p,e]);ctx.stroke();ctx.setLineDash([]);
-        ctx.beginPath();ctx.ellipse(e.x,e.y,5*e.s,5*e.s*Math.max(.15,sp),0,0,agentTurn);ctx.stroke();
+        ctx.beginPath();ctx.ellipse(e.x,e.y,5*e.s,5*e.s*Math.max(.15,Math.sin(c.pitch)),0,0,agentTurn);ctx.stroke();
       }
       ctx.globalAlpha=1;
-      for(const l of scene.legs)if(l.past)drawLeg(c,l,ms);
-      for(const l of scene.legs)if(!l.past)drawLeg(c,l,ms);
+      for(const l of scene.legs)if(l.past)drawLeg(c,l,life);
+      for(const l of scene.legs)if(!l.past)drawLeg(c,l,life);
+      for(const l of scene.links)drawLink(c,l);
       const items=[],spots=new Map();
-      for(const b of [scene.sun,...scene.bodies]){
+      for(const b of [scene.you,...scene.bodies]){
         const p=agentProject(c,b.x,b.y,b.z);
         spots.set(b.key,{p,b});
-        items.push({near:p.near,b,run:()=>b.you?drawSun(c,b,p,own(b.key)):drawBody(c,b,p,own(b.key))});
+        items.push({near:p.near,b,run:()=>b.you?drawYou(c,b,p,ms,life):drawBody(c,b,p,ms,life)});
         place(b.k,p.x,p.y,Math.max(14,b.r*p.s),2+Math.round((p.near+600)/10));
       }
       for(const t of scene.tokens){
-        const mine=own(placeOf(t));
-        let at=agentTokenAt(t,mine);
+        let at=agentTokenAt(t,ms);
         if(t.once){
           t.began??=ms;
           const u=(ms-t.began)/3200;
@@ -594,12 +515,19 @@ function agentPainter(canvas,layer){
         }
         const p=agentProject(c,...at);
         t.size=Math.max(10,Math.min(16,(t.p.stage==='done'?10:12.5)*Math.sqrt(p.s*grow)));
-        items.push({near:p.near,run:()=>drawToken(t,p,mine)});
+        items.push({near:p.near,run:()=>drawToken(t,p,life)});
         const h=spots.get(t.home.key),hid=!t.flying&&h&&p.near<h.p.near&&Math.hypot(p.x-h.p.x,p.y-h.p.y)<t.home.r*h.p.s*.8;
         place(t.k,p.x,p.y,t.size+4,200+Math.round((p.near+600)/10),!hid);
       }
+      for(const g of scene.piles){
+        const p=agentProject(c,...g.at),h=spots.get('').p,hid=p.near<h.near&&Math.hypot(p.x-h.x,p.y-h.y)<g.home.r*h.s*.8;
+        g.p=p;g.size=Math.max(9,Math.min(15,10.5*Math.sqrt(p.s*grow)));
+        items.push({near:p.near,run:()=>drawPile(g,p)});
+        place(g.k,p.x,p.y,g.size+4,200+Math.round((p.near+600)/10),!hid);
+      }
       items.sort((m,n)=>m.near-n.near);
       for(const i of items)i.run();
+      if(scene.piles.length)namePiles(scene.piles,spots.get('').p.s);
       for(const {p,b} of spots.values())(b.shown||[]).forEach((g,j)=>{
         const x=p.x+(j-(b.shown.length-1)/2)*23,y=p.y+b.r*p.s+19;
         ctx.globalAlpha=(important(b)?1:.25)*(g.live||g.waits.length?1:g.warm?.8:.42);
