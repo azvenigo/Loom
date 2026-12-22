@@ -1,4 +1,4 @@
-// The Aether map: a chart of space in 3D, drawn on a canvas. Embedded in the page script before Agents.h.
+// The Synapse map: a chart of space in 3D, drawn on a canvas. Embedded in the page script before Agents.h.
 R"AGENTS(
 // What a computer looks like in space, by its kind. A server is a world, a laptop travels.
 const agentForms={server:'planet',nas:'ringed',desktop:'station',laptop:'cruiser',phone:'scout',router:'gate',gadget:'rock',node:'rock'};

@@ -15,7 +15,7 @@ const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentK
     agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,
     agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,
     agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem} =
-    vm.runInNewContext(script('AetherMap.h') + script('Agents.h') + '\n({'+names+'})',{URL,URLSearchParams});
+    vm.runInNewContext(script('SynapseMap.h') + script('Agents.h') + '\n({'+names+'})',{URL,URLSearchParams});
 
 const now = 4_000_000;
 function event(secondsAgo, kind, extra={}) {

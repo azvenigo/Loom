@@ -1050,7 +1050,7 @@ function viewAgents(target,inboxOnly=false){
   function info(){
     if(!model)return;
     const h=over||sheet,d=h?.help?{name:h.help[0],what:h.help[1],state:'',act:''}:h?agentDescribe(h,now,model.inbox,model.decisions):
-      {...agentDescribe({kind:'you'},now,model.inbox,model.decisions),name:'Aether',
+      {...agentDescribe({kind:'you'},now,model.inbox,model.decisions),name:'Synapse',
         what:matchMedia('(hover:none)').matches?'Tap anything to see what it is. Drag sideways to turn the map.':'Point at anything to see what it is, click to open it, drag to turn the map.'};
     find('.info-a').classList.toggle('need-a',!!d.need);
     const need=inboxFor(e=>!e.fyi).length,later=model.decisions.length,ask=find('.ask-a'),bad=[...health.values()].reduce((n,h)=>n+h.problems.length,0);

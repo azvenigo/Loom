@@ -2082,7 +2082,7 @@ R"HTML(
        due date, and stops being one the moment none of those apply.</p>
 
     <h3>Tabs</h3>
-    <p><b>Aether</b> - a 3D map of your computers and agents, with a colored marker for each project and the routes it takes between them.
+    <p><b>Synapse</b> - a 3D map of your computers and agents, with a colored marker for each project and the routes it takes between them.
        Drag to turn it. Point at a project in the list to turn the map to its stops; point at a marker to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
        <b>Waiting on you</b> lists what needs an answer, then the TODOs tagged <code>for:human</code>; answer or close each one there.
        <b>Devices</b> chooses which computers are drawn and shows how each one is doing. Sample data sends nothing.</p>
@@ -2482,7 +2482,7 @@ const NAV_ICONS={
   activity:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'+
     '<path d="M2.2 13.2V9.4M6.1 13.2V5.6M10 13.2V7.8M13.9 13.2V3.2"/></svg>'
 };
-const VIEWS=[['todos','TODOs'],['dashboard','Dashboard'],['agents','Aether'],['search','Search'],['tags','Tags'],
+const VIEWS=[['todos','TODOs'],['dashboard','Dashboard'],['agents','Synapse'],['search','Search'],['tags','Tags'],
              ['history','History'],['activity','Activity'],['health','Health']];
 /* A bare refresh used to always reopen Dashboard, discarding whatever tab you'd actually been on -
    restore the last one instead of defaulting past it. Checked against VIEWS rather than trusted
@@ -5171,7 +5171,7 @@ function renderDetail(){
     rpFoot.append(rpBtn);
   }
 
-  /* ---- reply: a message to the user, or a jot marked for them. Same box as on the Aether tab. */
+  /* ---- reply: a message to the user, or a jot marked for them. Same box as on the Synapse tab. */
   const answerTo=!isNew&&agentReplyTarget(sel);
   if(answerTo&&answerTo.kind!=='ask'){
     const anSect=sect({notify:'reply to this message',again:'reply to this message',unsent:'your reply was not sent'}[answerTo.kind]||'waiting on you');
@@ -5442,7 +5442,7 @@ function renderDetail(){
    frame; scroll position is kept only when the view didn't change, since jumping to the same
    scroll offset after switching views would be its own kind of glitch. */
 )HTML"
-#include "web/AetherMap.h"
+#include "web/SynapseMap.h"
 #include "web/Agents.h"
 R"HTML(
 let lastRenderedView=null,renderID=0;

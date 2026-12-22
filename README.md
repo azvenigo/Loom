@@ -240,9 +240,9 @@ because transactions and bytes cannot share a y-axis without the scaling factor 
 correlation, and because bytes-in is routinely two orders of magnitude under bytes-out. Each row
 prints its own peak, which is what keeps the rows from being read against each other.
 
-### Aether
+### Synapse
 
-Open the **Aether** tab to see what your agents are doing, on a chart of space in 3D. You are the sun
+Open the **Synapse** tab to see what your agents are doing, on a chart of space in 3D. You are the sun
 at the centre. Each computer is a body in orbit around you, drawn by its role in the `home-inventory`
 jot or by its name: a server is a planet, network storage a planet with rings, a desktop computer a
 space station, a laptop a large ship, the router a gate, and a small or unknown device an asteroid. The
@@ -295,7 +295,7 @@ Below them are **your decisions**: open to-dos tagged `for:human`, which hold no
 apart. Open one to see what it wants next, taken from its "Next:" line. A reply sent there starts an agent
 that does what you wrote. Each card shows the whole question. **Show background**
 opens the rest of the conversation and the linked jots inside the card, with any page they link to.
-You can reply from the Aether tab, from **Waiting** on Loom's phone page at `/m`, or from the jot
+You can reply from the Synapse tab, from **Waiting** on Loom's phone page at `/m`, or from the jot
 itself in either place. A jot tagged `for:human` has a reply box too. Loom saves your reply to the
 jot, or to the address the question gave.
 
