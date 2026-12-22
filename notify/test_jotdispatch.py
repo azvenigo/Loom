@@ -81,6 +81,8 @@ class PushApproval(unittest.TestCase):
             self.assertEqual("git push" in allowed, push)
             self.assertEqual("git push" in denied, not push)
             self.assertIn("sudo", denied)
+            self.assertNotIn("git -C", allowed)
+            self.assertEqual("git -C" in denied, not push)
 
     def test_the_approval_reaches_the_run(self):
         args = types.SimpleNamespace(local_name="here")

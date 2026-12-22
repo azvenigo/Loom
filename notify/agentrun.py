@@ -26,7 +26,8 @@ TAIL_CHARS = 1500
 def command(claude, loom_mcp_url, model=None, push=False):
     """The command line; the prompt goes in on stdin."""
     mcp = json.dumps({"mcpServers": {"loom": {"type": "http", "url": loom_mcp_url}}})
-    allowed, denied = (ALLOWED + PUSH, DENIED) if push else (ALLOWED, DENIED + PUSH)
+    # Allowed by exact prefix only: allowing "git -C *" would also wave through git's -c and --exec-path.
+    allowed, denied = (ALLOWED + [r for r in PUSH if "*" not in r[:-2]], DENIED) if push else (ALLOWED, DENIED + PUSH)
     cmd = [claude, "-p", "--output-format", "text", "--permission-mode", "auto",
            "--mcp-config", mcp, "--strict-mcp-config",
            "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied)]
