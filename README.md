@@ -242,39 +242,44 @@ prints its own peak, which is what keeps the rows from being read against each o
 
 ### Aether
 
-Open the **Aether** tab to see what your agents are doing. You sit at the centre of open
-space. Each computer is a station around you, with an icon that matches its role in the `home-inventory` jot or its name.
-That computer's agents are docked beneath it, each with its own mark. An active agent glows, has a
-spinning ring and takes the color of the project it is working on. An agent that is waiting on you
-pulses amber. An idle agent is pale and dimmed. Under each computer, a short line names the project
-and the work of each busy agent.
+Open the **Aether** tab to see what your agents are doing, on a chart of space in 3D. You are the sun
+at the centre. Each computer is a body in orbit around you, drawn by its role in the `home-inventory`
+jot or by its name: a server is a planet, network storage a planet with rings, a desktop computer a
+space station, a laptop a large ship, the router a gate, and a small or unknown device an asteroid. The
+small ship close to you is your phone, where messages reach you. The agents of a computer stand beneath
+it, each with its own mark. An active agent glows in the color of the project it is working on, one that
+waits on you has an amber ring, and an idle one is dimmed.
 
-Each project is a ship with its own color and icon, the same in every browser. The ship circles
-the station where the project is being worked on, engine lit. It flies from one place to the next
-while it is handed over, and holds beside you when it waits for your answer (`?`) or is stuck (`!`).
-Moving dots mark its course: from you to the work under way, and back to you from an agent that asked
-you something. A project that waits on you while an agent works on it elsewhere has two ships. A quiet
-project stays docked where it was last worked on for a day.
+Each project is a marker with its own color and icon, the same in every browser. It circles the
+computer where the project is being worked on, travels while it is handed over, and rests beside you
+or your phone when it waits for your answer (`?`). A stuck one shows `!`. A project that waits on you
+while an agent works on it elsewhere has two markers. A quiet project stays where it was last worked on
+for a day.
 
-**Projects**, the list beside the map, names every project with its color, icon and state. The ones
-that need you come first. Point at one to pick out its ships, and click it to open the details.
+Lines chart the routes. A bright line with moving dots is the route a project is on now. A dashed line
+shows where it has been in the last three days.
+
+Drag to turn the map, or use the left and right arrow keys. **Projects**, the list beside the map, names every
+project with its color, icon and state, the ones that need you first. Point at one, and the map
+turns and closes in until all the stops of that project stand apart, while the rest dims. Click it to
+open the details. The button in the corner of the map resets the view.
 
 A jot belongs to the project that its topical tags name. When it has several, the one its name or
 summary mentions wins. Work on a project shows when an agent writes to Loom or reports a run, so an
 agent that never touches Loom is not on the map.
 
-Point at a ship, and a card beside it shows its state and the jots to open: the ones behind this
+Point at a marker, and a card beside it shows its state and the jots to open: the ones behind this
 task, the project's open to-dos and its recent jots. The map holds still while the card is open.
 Point at anything else, and the panel above the map says what the thing is, how it is doing and
-whether it needs you. On a phone, tap instead. Click or tap a ship, a computer, an agent, a course
-or the centre to open the details and reply. The **?** button shows the map key, a small card of symbols beside
+whether it needs you. On a phone, tap instead. Click or tap a marker, a computer, an agent, a route
+or the sun to open the details and reply. The **?** button shows the map key, a small card of symbols beside
 the map. Point at a symbol to see what it means. The clock icon shows the timeline and the event stream.
 
 Device labels come from reports, the server hostname, the `home-inventory` jot or exact address
 notes in the access list.
 
 **Waiting on you** collects triage questions, messages tagged `notify`, and questions that
-devices report. Tap the centre to see them. Each card shows the whole question. **Show background**
+devices report. Tap the sun to see them. Each card shows the whole question. **Show background**
 opens the rest of the conversation and the linked jots inside the card, with any page they link to.
 You can reply from the Aether tab, from **Waiting** on Loom's phone page at `/m`, or from the jot
 itself in either place. A jot tagged `for:human` has a reply box too. Loom saves your reply to the

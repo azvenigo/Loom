@@ -2082,9 +2082,9 @@ R"HTML(
        due date, and stops being one the moment none of those apply.</p>
 
     <h3>Tabs</h3>
-    <p><b>Aether</b> - a map of your computers and agents, with a colored ship for each project that travels between them.
-       Point at a token to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
-       Click the centre to answer what is waiting on you. Sample data sends nothing.</p>
+    <p><b>Aether</b> - a 3D map of your computers and agents, with a colored marker for each project and the routes it takes between them.
+       Drag to turn it. Point at a project in the list to turn the map to its stops; point at a marker to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
+       Click the sun to answer what is waiting on you. Sample data sends nothing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
        and drift warnings, all at a glance.<br>
        <b>Search</b> - find anything by text or tag; toggle card/list view; open a result to
@@ -5441,6 +5441,7 @@ function renderDetail(){
    frame; scroll position is kept only when the view didn't change, since jumping to the same
    scroll offset after switching views would be its own kind of glitch. */
 )HTML"
+#include "web/AetherMap.h"
 #include "web/Agents.h"
 R"HTML(
 let lastRenderedView=null,renderID=0;

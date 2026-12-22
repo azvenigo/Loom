@@ -75,10 +75,12 @@ function agentHosts(inventory,origin,host,entries=[]){
   try{ip=new URL(origin).hostname;}catch{}
   const prefix=ip.match(/^(?!127\.)(\d+\.\d+\.\d+\.)\d+$/)?.[1];
   for(const row of inventory.split('\n')){
-    const m=row.match(/^\|\s*\**([\w.-]+(?: [\w.-]+)*)\**\s*\|\s*((?:\d+\.\d+\.\d+)?\.\d+)\b[^|]*\|/);
-    if(!m)continue;
-    if(!m[2].startsWith('.'))hosts.set(m[2],m[1]);
-    else if(prefix)hosts.set(prefix+m[2].slice(1),m[1]);
+    const m=row.match(/^\|\s*\**([\w.-]+(?: [\w.-]+)*)\**\s*\|\s*((?:\d+\.\d+\.\d+)?\.\d+\b[^|]*)\|/);
+    // A computer can have several addresses, such as one more on a VPN.
+    for(const a of m?.[2].match(/(?<![\d.])(?:\d+\.\d+\.\d+)?\.\d+\b/g)||[]){
+      if(!a.startsWith('.'))hosts.set(a,m[1]);
+      else if(prefix)hosts.set(prefix+a.slice(1),m[1]);
+    }
   }
   for(const {rule,note} of entries)
     if(!hosts.has(rule)&&/^[\w.-]+$/.test(note||''))hosts.set(rule,note);
@@ -101,13 +103,13 @@ function agentEvent(raw,hosts=new Map()){
   return e;
 }
 
-// TASKS. Color on the map always means the project: its ship, the agent on it and the course it
-// flies share it. Computers and idle agents stay one pale blue.
+// TASKS. Color on a marker always means the project: its marker, the agent on it and the routes it
+// takes share it. Idle agents stay one pale blue.
 const agentTaskColors=['#3fd0ff','#a78bff','#3ee6a4','#ff86d3','#5e8dff','#d2f05c','#ff9a5a','#d77bff','#2fe0d0','#f7e463',
   '#ff7fa0','#8fe36a','#9db6ff','#ffb0e8'];
 const agentQuiet='#b9c6ff';
 const agentTaskIcons={
-  aperture:'<circle cx="12" cy="12" r="9"/><path d="M12 3l4.5 8M20.5 9h-9M20 16l-4.5-8M12 21l-4.5-8M3.5 15h9M4 8l4.5 8"/>',
+  camera:'<path d="M4 7.5h3.2L9 4.8h6l1.8 2.7H20a1.5 1.5 0 011.5 1.5v9A1.5 1.5 0 0120 19.5H4A1.5 1.5 0 012.5 18V9A1.5 1.5 0 014 7.5z"/><circle cx="12" cy="13.2" r="3.7"/>',
   picture:'<rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 18l5.5-5.5 3.5 3.5 3-3 4.5 4.5"/>',
   cards:'<rect x="4" y="6" width="10" height="14" rx="1.8" transform="rotate(-10 9 13)"/><rect x="11" y="4" width="10" height="14" rx="1.8" transform="rotate(8 16 11)"/>',
   pad:'<path d="M7 7h10a5 5 0 015 5.500c0 5-3.5 6-5.5 3H7.500C5.5 18.5 2 17.5 2 12.500A5 5 0 017 7zM7 10v4M5 12h4M16 11h.01M18.5 13h.01"/>',
@@ -124,7 +126,7 @@ const agentTaskIcons={
   bolt:'<path d="M13 2.5 5 14h6l-1 7.500L18.5 10H12z"/>',
   moon:'<path d="M20 14.500A8.5 8.5 0 119.5 4a7 7 0 0010.5 10.500z"/>'
 };
-const agentIconWords=[[/loom/,'weave'],[/post|photo/,'aperture'],[/image|picture/,'picture'],[/deck|card/,'cards'],[/game|play/,'pad'],
+const agentIconWords=[[/loom/,'weave'],[/post|photo/,'camera'],[/image|picture/,'picture'],[/deck|card/,'cards'],[/game|play/,'pad'],
   [/librar|book/,'books'],[/secur|guard/,'shield'],[/movie|video|film/,'film'],[/key/,'key'],[/web|site/,'globe'],[/infra|network|server/,'net']];
 // Tags that say what sort of jot it is, not which project it belongs to.
 const agentPlainTags=new Set(['todo','notify','replied','tbd','design','gotcha','journal','preferences','builds','permissions']);
@@ -165,8 +167,8 @@ function agentTagName(tag,titles){
   }
   return tag.slice(0,1).toUpperCase()+tag.slice(1);
 }
-// One ship per project and place: a project that waits on you while an agent works on it elsewhere
-// has two. from and to are the ends of its course.
+// One marker per project and place: a project that waits on you while an agent works on it elsewhere
+// has two. from and to are the ends of its route.
 const agentStageOrder=['saved','stalled','failed','queued','running','handoff','yours','read','passed','done'];
 function agentTasks(threads,inbox,work,moves,now){
   const groups=new Map(),day=86400000,rank=s=>agentStageOrder.indexOf(s);
@@ -203,7 +205,7 @@ function agentTasks(threads,inbox,work,moves,now){
     if(g){g.work=w;shown.add(w.tag);}
   }
   // A project rests in one place only, and not at all while it is busy elsewhere: its finished
-  // conversations stay with the ship that is left.
+  // conversations stay with the marker that is left.
   const out=[],first=new Map();
   for(const g of [...groups.values()].sort((a,b)=>rank(a.stage)-rank(b.stage)||b.t-a.t)){
     const main=first.get(g.family);
@@ -239,7 +241,7 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
   const phone={agent:'You',device:'Jot mobile'};
   phone.key=agentKey(phone);
   // Which project each jot belongs to, and the latest work on each project from each computer.
-  const topicOf=new Map(),work=new Map(),focus=new Map();
+  const topicOf=new Map(),work=new Map(),focus=new Map(),visits=new Map();
   for(const j of [...todos,...threadJots,...pending])topicOf.set(j.id,agentTopic(j,known));
   const tagOf=e=>{
     let tag=e.id&&topicOf.get(e.id);
@@ -252,7 +254,11 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     // A read names no project. It continues what the same agent last wrote about.
     if(k==='read'){if(on&&!on.over&&e.t-on.t<600000)on.t=e.t;return;}
     const tag=tagOf(e);
-    if(!tag||now-e.t>86400000||k==='done'&&!on||['You','Dispatcher'].includes(e.agent)||/^loom-/.test(e.agent)||['seen','question','answered'].includes(k))return;
+    if(!tag||now-e.t>3*86400000||k==='done'&&!on||['You','Dispatcher'].includes(e.agent)||/^loom-/.test(e.agent)||['seen','question','answered'].includes(k))return;
+    // Where it was worked on, in order: the route the map draws.
+    if(!visits.has(tag))visits.set(tag,[]);
+    if(visits.get(tag).at(-1)?.who!==e.device)visits.get(tag).push({who:e.device,t:e.t});
+    if(now-e.t>86400000)return;
     const key=runKey(e.device.toLowerCase(),tag);
     if(!work.has(key))work.set(key,{tag,device:e.device});
     const w=work.get(key);
@@ -403,7 +409,7 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     d.members.push(n);
     n.color=d.color;
   }
-  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,since,threads,tasks:board,look,focus,fleet:[...fleet.values()]};
+  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,since,threads,tasks:board,look,focus,visits,fleet:[...fleet.values()]};
 }
 
 // One entry per conversation jot: who holds it now, the hops it took, and whether it is stuck.
@@ -553,6 +559,7 @@ const agentIcons={
   check:'<path d="M4 12.5l5 5L20 6.5"/>',
   open:'<path d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
   close:'<path d="M6 6l12 12M18 6 6 18"/>',
+  reset:'<path d="M4 4v6h6M4.6 10A8.5 8.5 0 113.5 13"/>',
   help:'<path d="M8.5 8.8a3.6 3.6 0 117 1.1c-.6 1.9-3.5 2.2-3.5 4.6M12 18.6h.01"/>'
 };
 function agentIcon(name){
@@ -568,16 +575,17 @@ const agentGlyphs={
   nas:'<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8 6.5h8M8 10.5h8M12 17.5h.01"/>',
   phone:'<rect x="6.5" y="2" width="11" height="20" rx="2.6"/><path d="M11 18.5h2"/>',
   router:'<rect x="3" y="12" width="18" height="7" rx="1.6"/><path d="M7 12 5 4M17 12l2-8M7 15.5h.01M10.5 15.5h.01"/>',
+  gadget:'<rect x="4" y="7" width="16" height="10" rx="2"/><path d="M8 17v3M16 17v3M8 12h.01M12 12h4"/>',
   node:'<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><circle cx="12" cy="12" r="3"/>'
 };
 const agentKindNames={desktop:'Desktop computer',laptop:'Laptop',server:'Server',nas:'Network storage',phone:'Phone',
-  router:'Network equipment',node:'Device Loom has no name for'};
+  router:'Network equipment',gadget:'Small device',node:'Device Loom has no name for'};
 function agentKind(name,role=''){
   const first=role.split(/\.\s/)[0],test=s=>
     /phone|mobile|android/.test(s)?'phone':/laptop|notebook|macbook|surface/.test(s)?'laptop':
     /\bnas\b|synology|qnap/.test(s)?'nas':/router|switch|gateway|firewall/.test(s)?'router':
     /desktop|workstation|tower/.test(s)?'desktop':/server|linux|ubuntu|debian|apache|nginx|loom host/.test(s)?'server':'';
-  return test((first+' '+name).toLowerCase())||test(role.toLowerCase())||(/^[\d.:a-f]+$/i.test(name)?'node':'desktop');
+  return /\bkvm\b/i.test(name)?'gadget':test((first+' '+name).toLowerCase())||test(role.toLowerCase())||(/^[\d.:a-f]+$/i.test(name)?'node':'desktop');
 }
 function agentKinds(inventory){
   const kinds=new Map();
@@ -620,9 +628,14 @@ function agentDescribe(h,now,inbox=[]){
   const {kind,item}=h,idle='Nothing needed from you',count=(n,one,many)=>n+' '+(n===1?one:many);
   if(kind==='you'){
     const need=inbox.filter(e=>!e.fyi).length,fyi=inbox.length-need;
-    return {name:'You',what:'The centre of the map. What agents ask or tell you collects here.',
+    return {name:'You',what:'The sun of this map. What agents ask or tell you collects here.',
       state:[need?count(need,'thing is','things are')+' waiting on you':'',fyi?count(fyi,'message','messages')+' to read, no answer needed':''].filter(Boolean).join(' · ')||'Nothing new',
       act:need?'Needs you: open it to answer':idle,need:!!need};
+  }
+  if(kind==='station'&&item.phone){
+    const n=item.waiting;
+    return {name:'Your phone',what:'The small ship. Agents’ messages reach you here, and your replies leave from here.',
+      state:n?count(n,'message waits','messages wait')+' for you':'Nothing waiting',act:n?'Needs you: open it to answer':idle,need:!!n};
   }
   if(kind==='station'){
     const live=item.agents.filter(g=>g.live).map(g=>agentName(g.agent)),waits=item.agents.filter(g=>g.waits.length).map(g=>agentName(g.agent));
@@ -644,35 +657,40 @@ function agentDescribe(h,now,inbox=[]){
     state:(stage==='running'&&!threads.length?agentName(work.agent)+' is working'+where:agentStages[stage]+where)+(said&&said!==item.name?' · '+said:'')+' · '+agentAge(now,item.t),
     act:stuck?'Needs you: '+stuck:waits?'Needs you: open it to reply':idle,need:!!stuck||waits};
 }
-// The map key. Every mark, stage and line style drawn by agentSky has an entry here. Only the symbol
+// The map key. Every body, mark and stage drawn on the map has an entry here. Only the symbol
 // shows until it is pointed at, so each text has to make sense alone.
-const agentLegendStages=[[['running'],'A ship circling a station: an agent there is working on the project'],[['queued'],'A ship on its way to an agent, waiting for it to start'],
-  [['handoff','passed'],'A ship passed to another agent'],[['yours','read'],'A ship holding beside you: the project waits for your answer'],
-  [['saved','stalled','failed'],'A stuck project: it needs you'],[['done'],'A docked ship: a quiet project, where it was last worked on']];
+const agentLegendStages=[[['running'],'Circling a computer: an agent there is working on the project'],[['queued'],'On its way to an agent, waiting for it to start'],
+  [['handoff','passed'],'Passed to another agent'],[['yours','read'],'Beside your phone, or you: the project waits for your answer'],
+  [['saved','stalled','failed'],'A stuck project: it needs you'],[['done'],'Parked: a quiet project, where it was last worked on']];
+const agentFormKey={
+  planet:['<circle cx="12" cy="12" r="8.5" fill="#1277dc" stroke="none"/><path d="M5 8c4-2 6 2 9 1s4-3 5-1M4 14c4 0 5 3 9 2s5-2 7-1" stroke="#2fe0c8"/>','A planet: a server. Its towns light up while an agent is active there'],
+  ringed:['<circle cx="12" cy="12" r="6" fill="#7c86ff" stroke="none"/><ellipse cx="12" cy="12" rx="11" ry="3.5" stroke="#d7c8ff" transform="rotate(-18 12 12)"/>','A ringed planet: network storage'],
+  station:['<ellipse cx="12" cy="12" rx="10" ry="4.5" stroke="#7ff0ff"/><path d="M12 4v16M2 12h20" stroke="#5f8bff"/>','A space station: a desktop computer'],
+  cruiser:['<path d="M2 9l4-1 10 1 6 3-6 3-10 1-4-1zM6 8l1-3h5l1 3" fill="#6a3dff" stroke="#38d6ff" stroke-width="1.5"/>','A large ship: a laptop, which travels'],
+  scout:['<path d="M4 7l5 3 10 2-10 2-5 3 2-5z" fill="#ff5fb0" stroke="#ffc575" stroke-width="1.5"/>','The small ship: your phone. Messages for you arrive here'],
+  gate:['<ellipse cx="12" cy="12" rx="6" ry="10" stroke="#2fe0d0" stroke-width="2.6" stroke-dasharray="4 1.6"/>','The gate: your router, the way out to the internet'],
+  rock:['<path d="M6 8l5-4 7 3 2 7-6 6-8-2-2-5z" fill="#5866a0" stroke="#a9b8e8" stroke-width="1.5"/>','An asteroid: a small device, or one Loom has no name for']
+};
 function agentLegend(){
   const svg=body=>'<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+body+'</svg>';
   const ring=(color,extra='')=>svg('<circle cx="12" cy="12" r="5" fill="'+color+'" fill-opacity=".4"/><circle cx="12" cy="12" r="10" stroke="'+color+'" '+extra+'/>');
-  const ship=(color,name)=>svg('<g transform="translate(11.5 12) scale(.27)" stroke="none" fill="'+agentQuiet+'"><path d="M44 0C39-6 29-10 16-11L-24-10-39-10v20l15 0 40 1C29 10 39 6 44 0z"/></g>'+
-    '<circle cx="11.5" cy="12" r="8" fill="'+color+'"/><g stroke="#0a0e2c" stroke-width="2.6" transform="translate(6.2 6.7) scale(.44)">'+agentTaskIcons[name]+'</g>');
+  const marker=(color,name)=>svg('<circle cx="12" cy="12" r="10.5" fill="#080c28" stroke="'+color+'"/><g stroke="'+color+'" transform="translate(5.5 5.5) scale(.54)">'+agentTaskIcons[name]+'</g>');
   const marks=Object.entries(agentMarks).map(([k,path])=>[svg('<g stroke="'+agentQuiet+'">'+path+'</g>'),agentRoles[k]]);
   const letter=(ch,text)=>['<span class="key-letter-a">'+ch+'</span>',text];
   const flags={yours:'?',saved:'!'};
   return [
-    ['Ships: projects',[[ship('#3fd0ff','aperture'),'A project. Each one keeps its own color and icon. Point at it for its state and its jots'],
-      [ship('#d2f05c','star'),'Another project, in its own color. An agent working on it takes that color too'],
+    ['Bodies: computers',[['<span class="key-letter-a key-you-a">2</span>','The sun: you, with the number of things waiting on you'],
+      ...Object.values(agentFormKey).map(([body,text])=>[svg(body),text]),
+      [ring('#58f2c8','stroke-dasharray="15 6"'),'Turning ring: something is active on this computer'],[ring('#ffc575'),'Amber ring: an agent here is waiting on you']]],
+    ['Markers: projects',[[marker('#3fd0ff','camera'),'A project. Each one keeps its own color and icon. Point at it for its state and its jots'],
       ...agentLegendStages.map(([stages,text])=>{
         const c=agentStageColors[stages[0]],flag=flags[stages[0]];
         return [svg('<circle cx="12" cy="12" r="5.5" fill="#8fa9f0"'+(stages[0]==='done'?' fill-opacity=".35"':'')+'/><circle cx="12" cy="12" r="10" stroke="'+c+'"'+(stages[0]==='running'?' stroke-dasharray="5 4"':'')+'/>'+
           (flag?'<text x="12" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0e2c">'+flag+'</text>':'')),text];
       })]],
-    ['Courses',[[svg('<path d="M2 19Q9 5 22 6" stroke="#3fd0ff" stroke-width="2.6" stroke-dasharray=".1 4.6"/>'),'Moving dots: the course of a project, from you to the work, or back to you with a question'],
-      [svg('<path d="M10 7Q4 8 1 12q3 4 9 5z" fill="#3fd0ff" fill-opacity=".55"/><path d="M10 9.5 4 12l6 2.5z" fill="#fff"/><path d="M11 6.5v11M15 8v8" stroke="'+agentQuiet+'"/>'),'A lit engine: the project is being worked on, or on its way']]],
-    ['Small icons: agents',[...marks,letter('A',agentRoles['']),letter('?',agentRole('Unnamed agent'))]],
-    ['Stations: computers',[[svg('<g stroke="#8fa9f0">'+agentGlyphs.desktop+'</g>'),'A computer or phone'],
-      [ring('#8fa9f0','stroke-dasharray="5 4"'),'Turning ring: something is active on this computer'],[ring('#ffc575'),'Amber ring: an agent here is waiting on you'],
-      [ring('#66739a','stroke-opacity=".4"'),'Dim: this computer has been quiet for a while']]],
-    ['The centre',[['<span class="key-letter-a key-you-a">2</span>','The number at the centre: things waiting on you'],
-      [svg('<circle cx="12" cy="12" r="3.5" fill="#a8dcff"/>'),'Pale dots under you: messages that need no answer']]]
+    ['Routes',[[svg('<path d="M2 19Q9 5 22 6" stroke="#3fd0ff" stroke-width="1.6"/><path d="M2 19Q9 5 22 6" stroke="#fff" stroke-width="2.6" stroke-dasharray=".1 5.6"/>'),'Bright line: the route a project is on now. Its dots move the way it goes'],
+      [svg('<path d="M2 19Q9 5 22 6" stroke="#3fd0ff" stroke-width="1.6" stroke-dasharray="3 3.5" stroke-opacity=".75"/>'),'Dashed line: where a project has been in the last three days']]],
+    ['Small icons: agents',[...marks,letter('A',agentRoles['']),letter('?',agentRole('Unnamed agent'))]]
   ];
 }
 
@@ -834,7 +852,7 @@ async function dismissAgentMessage(e,request){
     headers:{'Content-Type':'application/json'},body:JSON.stringify({tags,editor:'user'})});
 }
 
-// The projects on the map as a list: one row each, whatever number of ships it has.
+// The projects on the map as a list: one row each, whatever number of markers it has.
 function agentFleet(tasks){
   const rows=new Map();
   for(const p of tasks){
@@ -851,227 +869,6 @@ function agentFleet(tasks){
   for(const r of rows.values())r.lines.sort((a,b)=>a.rank-b.rank);
   return [...rows.values()].sort((a,b)=>a.rank-b.rank||b.item.t-a.item.t);
 }
-// A ship, nose to the right. The project's disc covers its middle and always stays upright.
-const agentShip={
-  hull:'<path class="fin-a" d="M-10-9-24-20h-7l4 12zM-10 9-24 20h-7l4-12z"/><path class="bell-a" d="M-31-6-39-10v20l8-4z"/>'+
-    '<path class="hull-a" d="M44 0C39-6 29-10 16-11L-24-10-32-6V6l8 4 40 1C29 10 39 6 44 0z"/><path class="glass-a" d="M31-4.500 37 0l-6 4.500"/>',
-  plume:'M-39-8Q-72-6-108 0-72 6-39 8z',core:'M-39-4-68 0-39 4z'
-};
-
-// The map: you at the centre of open space, each computer a station with its agents docked to it, and
-// a ship per project. A ship circles the station it is being worked on, flies while it changes hands,
-// holds beside you while it waits for you, and stays docked when quiet.
-function agentSky(model,now,{width,kinds=new Map(),order=new Map(),esc=s=>s,was=null,still=false}){
-  const day=86400000,phone=width<560,W=width;
-  const H=phone?Math.round(Math.max(W*1.75,640)):Math.round(Math.min(Math.max(W*.6,620),800));
-  // z scales everything that is not text. From the inside out, a station has its hub, its ring, a
-  // berth for docked ships above and agents below, then the orbit of the ships being worked on.
-  const z=phone?.62:W<1100?.84:1,R=phone?33:44*z,berth=58*z,orbit=96*z,edge=orbit+21*z;
-  let ry=(H-2*edge-(phone?66:74))/2,cy=edge+8+ry,cx=W/2,rx=W/2-(phone?edge+4:edge+44);
-  const stations=new Map(),hits=[];
-  const station=name=>{
-    const key=name.toLowerCase();
-    if(!stations.has(key))stations.set(key,{name,key,agents:[],kind:kinds.get(key)||agentKind(name),color:'#8fa9f0',t:0});
-    return stations.get(key);
-  };
-  for(const f of model.fleet){
-    if(f.device==='Jot mobile'||now-f.t>14*day)continue;
-    const n=model.nodes.get(f.key),run=n?.active.at(-1),waits=n?.waiting||[],age=now-f.t;
-    const s=station(f.device),live=!!run||age<180000&&!['finish','fail','seen'].includes(f.kind);
-    const on=model.focus.get(f.key),task=live&&on&&now-on.t<1800000?model.look(on.tag):null;
-    s.t=Math.max(s.t,f.t);
-    s.agents.push({key:f.key,agent:f.agent,device:f.device,mark:agentMark(f.agent),t:f.t,run,waits,task,
-      color:task?.color||agentQuiet,doing:run||f,live,warm:age<1800000});
-  }
-  const tasks=model.tasks.slice(0,phone?7:12);
-  for(const p of tasks)for(const who of [p.place,p.from,p.to])if(who&&!['You','Unknown device'].includes(who))station(who).t||=p.t;
-  // Keep each computer where it was: a newcomer takes the next place, the quietest drop off first.
-  const list=[...stations.values()].sort((a,b)=>b.t-a.t).slice(0,phone?6:8);
-  for(const s of list)if(!order.has(s.key))order.set(s.key,order.size);
-  list.sort((a,b)=>order.get(a.key)-order.get(b.key));
-  // A wide map has no room above or below you, a tall one none beside you.
-  const N=list.length,start=N%4===0?Math.PI/Math.max(N,1):phone?-Math.PI/2:0;
-  // Three or five of them do not reach every side, so stretch and shift the ring until it does.
-  const fit=(mid,r,f)=>{
-    const v=list.map((s,i)=>f(start+i*2*Math.PI/N)),lo=Math.min(...v),hi=Math.max(...v);
-    return hi-lo>1?[mid-r*(hi+lo)/(hi-lo),2*r/(hi-lo)]:[mid,r];
-  };
-  if(N){[cx,rx]=fit(cx,rx,Math.cos);[cy,ry]=fit(cy,ry,Math.sin);}
-  list.forEach((s,i)=>{
-    const a=start+i*2*Math.PI/N;
-    s.x=cx+Math.cos(a)*rx;s.y=cy+Math.sin(a)*ry;
-    s.agents.sort((p,q)=>q.live-p.live||q.waits.length-p.waits.length||q.t-p.t);
-    s.shown=s.agents.slice(0,5);
-    const m=s.shown.length;
-    s.shown.forEach((g,j)=>{const b=Math.PI/2-(j-(m-1)/2)*.53;g.x=s.x+Math.cos(b)*54*z;g.y=s.y+Math.sin(b)*54*z;});
-    s.live=s.agents.some(g=>g.live);s.wait=s.agents.some(g=>g.waits.length);s.warm=s.agents.some(g=>g.warm);
-    s.orbiting=[];s.docked=[];
-  });
-  const at=new Map(list.map(s=>[s.key,s]));
-  const me={x:cx,y:cy,you:true,holding:[]},point=who=>who==='You'?me:at.get((who||'').toLowerCase());
-  const hit=(kind,item)=>{hits.push({kind,item});return hits.length-1;};
-  const trim=(s,n)=>(s||'').length>n?s.slice(0,n-1).trimEnd()+'…':s||'';
-  const f1=v=>v.toFixed(1),deg=a=>f1(a*180/Math.PI);
-  // A COURSE is a curve through open space, clear of the centre unless it starts or ends there. lane
-  // keeps two apart; ox,oy make it relative to a ship that has its own place. Ends stop short of
-  // what they lead to: a station's ring, you, or the tail of a ship.
-  const course=(a,b,lane=0,ox=0,oy=0)=>{
-    if(!a||!b||a===b)return null;
-    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1,mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
-    let nx=-dy/len,ny=dx/len;
-    if((mx-cx)*nx+(my-cy)*ny<0){nx=-nx;ny=-ny;}
-    const near=a.you||b.you||a.ship||b.ship,bend=len*(near?.12:Math.hypot(mx-cx,my-cy)<R*3.5?.5:.22)+lane;
-    const qx=mx+nx*bend,qy=my+ny*bend;
-    const end=p=>{
-      const l=Math.hypot(qx-p.x,qy-p.y)||1,gap=p.ship?44*z:p.you?R+16:64*z;
-      return [p.x+(qx-p.x)/l*gap,p.y+(qy-p.y)/l*gap];
-    };
-    const s=end(a),e=end(b),xy=(x,y)=>f1(x-ox)+' '+f1(y-oy);
-    return {d:`M${xy(...s)} Q${xy(qx,qy)} ${xy(...e)}`,x:(s[0]+2*qx+e[0])/4,y:(s[1]+2*qy+e[1])/4,a:Math.atan2(e[1]-s[1],e[0]-s[0])};
-  };
-  // Give each ship its place first, so that courses can end at one.
-  const ships=[],places=new Map();
-  for(const p of tasks){
-    const holder=point(p.place);
-    if(!holder)continue;
-    const waits=['yours','read'].includes(p.stage),stuck=!!agentStuck(p);
-    const leg=p.stage==='queued'?[me,point(p.to)]:p.stage==='handoff'?[point(p.from),holder]:[];
-    const flying=!!leg[0]&&!!leg[1]&&leg[0]!==leg[1];
-    const ship={p,holder,waits,stuck,leg,flying,ship:true,x:holder.x,y:holder.y,a:0};
-    const row=flying?null:holder.you?holder.holding:p.stage==='running'?holder.orbiting:holder.docked;
-    if(row&&row.length>=(holder.you?6:3))continue;
-    row?.push(ship);ships.push(ship);
-    if(!places.has(p.family))places.set(p.family,new Set());
-    places.get(p.family).add(p.place);
-  }
-  // Beside you, a ship holds on the side it came from, nose toward you.
-  const hold=R+(phone?46:78*z),gap=phone?.95:.72;
-  for(const s of me.holding){const from=point(s.p.from);s.b=from&&!from.you?Math.atan2(from.y-cy,from.x-cx):-Math.PI/2;}
-  me.holding.sort((a,b)=>a.b-b.b);
-  me.holding.forEach((s,i)=>{
-    if(i)s.b=Math.max(s.b,me.holding[i-1].b+gap);
-    s.x=cx+Math.cos(s.b)*hold;s.y=cy+Math.sin(s.b)*hold;s.a=s.b+Math.PI;
-  });
-  for(const st of list)st.docked.forEach((s,i)=>{
-    s.b=-Math.PI/2+(i-(st.docked.length-1)/2)*1.24;
-    s.x=st.x+Math.cos(s.b)*berth;s.y=st.y+Math.sin(s.b)*berth;s.a=s.b+Math.PI/2;
-  });
-  let flows='',tokens='',defs='',stationsSvg='';
-  const lanes=new Map(),every='repeatCount="indefinite"';
-  const move=(attrs,d)=>auto=>`<animateMotion ${attrs}${auto?' rotate="auto"':''} path="${d}"/>`;
-  ships.forEach((s,i)=>{
-    const {p,holder,waits,stuck,flying}=s,c=p.look.color,k=hit('task',p),running=p.stage==='running'&&!holder.you;
-    const ends=waits?[point(p.from),s]:running?[me,holder]:flying?s.leg:[];
-    const far=ends.find(e=>e&&!e.you&&!e.ship),lane=far?(lanes.get(far)||0)*26:0,way=course(ends[0],ends[1],lane);
-    if(way){
-      lanes.set(far,(lanes.get(far)||0)+1);
-      flows+=`<path class="flow-a${running?' faint-a':''}" d="${way.d}" stroke="${c}"/><path class="reach-a" data-k="${k}" d="${way.d}"/>`;
-    }
-    // Motion. The hull turns with its course, so it moves apart from the disc, which stays upright.
-    let turn='',ride=null,once=null,fade='';
-    if(flying){
-      s.x=way.x;s.y=way.y;s.a=way.a;
-      if(!still){
-        // It speeds up half the way, turns round, and burns the other way to slow down.
-        ride=move(`dur="10s" ${every} calcMode="spline" keyPoints="0;1;1" keyTimes="0;.88;1" keySplines=".42 0 .58 1;0 0 1 1"`,course(...s.leg,lane,s.x,s.y).d);
-        turn=`<animateTransform attributeName="transform" type="rotate" dur="10s" ${every} values="0;0;180;180" keyTimes="0;.4;.48;1"/>`;
-        fade=`<animate attributeName="opacity" dur="10s" ${every} values="0;1;1;0" keyTimes="0;.06;.92;1"/>`;
-      }
-    }else if(running){
-      const n=holder.orbiting.indexOf(s),m=holder.orbiting.length,r=f1(orbit);
-      flows+=`<circle class="path-a" cx="${f1(holder.x)}" cy="${f1(holder.y)}" r="${r}" stroke="${c}"/>`;
-      if(still){const b=-Math.PI/2+n*2*Math.PI/m;s.x+=Math.cos(b)*orbit;s.y+=Math.sin(b)*orbit;s.a=b+Math.PI/2;}
-      else ride=move(`dur="28s" begin="${f1(-n*28/m)}s" ${every}`,`M0 -${r} A${r} ${r} 0 1 1 0 ${r} A${r} ${r} 0 1 1 0 -${r}`);
-    }
-    // A ship that changed hands since the last drawing flies there once.
-    const from=!still&&!flying&&was?.get(p.family);
-    if(from&&!from.has(p.place)){
-      const left=[...from].find(w=>!places.get(p.family).has(w)),path=left&&course(point(left),holder.you?s:holder,lane,s.x,s.y);
-      if(path){
-        once=move('class="move-a" begin="indefinite" dur="3.4s" calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines=".42 0 .58 1"',path.d);
-        turn+='<animateTransform class="move-a" begin="indefinite" attributeName="transform" type="rotate" dur="3.4s" from="0" to="0"/>';
-      }
-    }
-    const motion=auto=>(ride?ride(auto):'')+(once?once(auto):'')+fade;
-    const flag=stuck?'!':waits?'?':'',size=(s.b!=null&&!holder.you?.84:1)*z,burn=running||flying,tall=22*size;
-    // One in orbit has its name under the station. Others carry it where nothing is beside them.
-    let label='';
-    if(holder.you&&!flying){
-      const side=Math.cos(s.b)<-.01?-1:1,x=f1(side*(26+Math.abs(Math.cos(s.b))*24)*z);
-      const status=stuck?'Stuck, needs you':waits?'Needs your answer':p.stage==='queued'?'Waiting for an agent':agentStages[p.stage];
-      label=`<g style="text-anchor:${side>0?'start':'end'}"><text class="task-name-a" x="${x}" y="${phone?5:-2}">${esc(trim(p.name,phone?14:20))}</text>${phone?'':`<text class="task-status-a" x="${x}" y="14">${status}</text>`}</g>`;
-    }else if(flying)label=`<text class="task-name-a" y="${f1(phone?tall+13:-tall-7)}">${esc(trim(p.name,phone?14:20))}</text>`;
-    else if(!running&&!holder.orbiting.length&&!phone){
-      const n=holder.docked.indexOf(s),m=holder.docked.length,side=m===1||m===3&&n===1?0:n?1:-1;
-      label=side?`<text class="task-name-a" x="${f1(side*(tall+10))}" y="0" style="text-anchor:${side>0?'start':'end'}">${esc(trim(p.name,16))}</text>`:
-        `<text class="task-name-a" y="${f1(-tall-7)}">${esc(trim(p.name,20))}</text>`;
-    }
-    if(burn)defs+=`<linearGradient id="drive${i}-a" x1="1" x2="0"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".22" stop-color="${c}" stop-opacity=".8"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient>`;
-    tokens+=`<g class="task-a${stuck?' stuck-a':waits?' wait-a':p.stage==='running'?' live-a':p.stage==='done'?' rest-a':''}" data-k="${k}" tabindex="0" role="button"
-      transform="translate(${f1(s.x)} ${f1(s.y)})" style="--p:${c};--s:${agentStageColors[p.stage]}" aria-label="${esc(p.name+': '+agentStages[p.stage]+(p.title&&p.title!==p.name?', '+p.title:''))}">
-      <g>${motion(true)}<g${ride?'':` transform="rotate(${deg(s.a)})"`}>${turn}<g transform="scale(${size.toFixed(2)})">
-        ${burn?`<path class="plume-a" d="${agentShip.plume}" fill="url(#drive${i}-a)"/><path class="plume-a core-a" d="${agentShip.core}"/>`:''}${agentShip.hull}</g></g></g>
-      <g>${motion(false)}<g transform="scale(${size.toFixed(2)})"><circle class="grab-a" r="26"/><circle class="state-ring-a" r="20.5"/><circle class="face-a" r="16.5"/>
-      <g class="task-icon-a" transform="translate(-11.4 -11.4) scale(.95)">${agentTaskIcons[p.look.icon]}</g>
-      ${flag?`<g class="flag-a" transform="translate(16 -16)"><circle r="9"/><text y="4.5">${flag}</text></g>`:''}</g>${label}</g></g>`;
-  });
-  // STATIONS: a hub with spokes to a ring that turns while something is active there.
-  let spokes='';
-  for(let j=0;j<6;j++)spokes+=`<path d="M0-28V-40" transform="rotate(${j*60})"/>`;
-  list.forEach((s,i)=>{
-    defs+=`<radialGradient id="aura${i}-a"><stop offset="0" stop-color="${s.color}" stop-opacity=".5"/>`+
-      `<stop offset=".45" stop-color="${s.color}" stop-opacity=".14"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></radialGradient>`;
-    const state=s.wait?' wait-a':s.live?' live-a':s.warm?' warm-a':' dormant-a';
-    const k=hit('station',s);
-    let agents='';
-    for(const g of s.shown){
-      const gk=hit('agent',g),path=agentMarks[g.mark];
-      const st=(g.waits.length?' wait-a':'')+(g.live?' live-a':g.warm?' warm-a':' dormant-a');
-      agents+=`<g class="agent-a${st}" data-k="${gk}" tabindex="0" role="button" transform="translate(${f1(g.x)} ${f1(g.y)}) scale(${Math.max(z,.75)})"
-        style="--g:${g.color}" aria-label="${esc(agentName(g.agent)+' on '+g.device)}">
-        <circle class="spin-a" r="16.5"/><circle class="disc-a" r="12.5"/>
-        ${path?`<g class="sign-a" transform="translate(-7.8 -7.8) scale(.65)">${path}</g>`:`<text class="letter-a" y="4.5">${esc(agentLetter(g.agent))}</text>`}</g>`;
-    }
-    // What the busy agents are on: one short line each, under the computer's name.
-    const base=(s.orbiting.length?edge:s.shown.length?70*z:44*z)+(phone?15:20);
-    const lines=s.shown.filter(g=>g.live||g.waits.length).slice(0,2).map((g,j)=>{
-      const d=g.doing;
-      const text=trim(g.waits.length?'Asks: '+agentTitle(g.waits[0]):[g.task?.name||d.project,d.summary||agentVerbs[d.kind]].filter(Boolean).join(' · '),phone?22:36);
-      return `<text class="doing-a" y="${f1(base+17+j*16)}" fill="${g.color}">${esc(text)}</text>`;
-    }).join('');
-    stationsSvg+=`<g class="station-a${state}" style="--c:${s.color}">
-      <circle class="aura-a" cx="${f1(s.x)}" cy="${f1(s.y)}" r="${f1(105*z)}" fill="url(#aura${i}-a)"/>
-      <g class="dock-a" data-k="${k}" tabindex="0" role="button" aria-label="${esc(s.name)}" transform="translate(${f1(s.x)} ${f1(s.y)})">
-        <g transform="scale(${z})"><g class="orbit-a"><circle class="rim-a" r="40"/><circle class="cabins-a" r="40"/>${spokes}</g><circle class="base-a" r="28"/>
-        <g class="glyph-a" transform="translate(-16.8 -16.8) scale(1.4)">${agentGlyphs[s.kind]||agentGlyphs.desktop}</g></g>
-        <text class="name-a" y="${f1(base)}">${esc(s.name)}</text>${lines}
-      </g>${agents}</g>`;
-  });
-  // You: the woven core, ringed in amber while anything waits on you.
-  const waiting=model.inbox.filter(e=>!e.fyi).length,fyi=model.inbox.length-waiting;
-  let weave='';
-  for(let j=0;j<6;j++)weave+=`<ellipse rx="${(R*.78).toFixed(1)}" ry="${(R*.3).toFixed(1)}" transform="rotate(${j*30})"/>`;
-  let pips='';
-  for(let j=0;j<Math.min(fyi,6);j++){
-    const a=Math.PI/2+(j-(Math.min(fyi,6)-1)/2)*.32;
-    pips+=`<circle class="pip-a" cx="${(Math.cos(a)*(R+13)).toFixed(1)}" cy="${(Math.sin(a)*(R+13)).toFixed(1)}" r="2.6"/>`;
-  }
-  const youKey=hit('you',null);
-  const you=`<g class="you-a${waiting?' wait-a':''}" data-k="${youKey}" tabindex="0" role="button" transform="translate(${f1(cx)} ${f1(cy)})"
-      aria-label="${waiting?waiting+' waiting on you':'Nothing waiting on you'}">
-    <circle r="${R*2.3}" fill="url(#youglow-a)"/><circle class="ring-a" r="${R+6}"/>
-    <circle r="${R}" fill="url(#youcore-a)"/><g class="weave-a">${weave}</g>${pips}
-    ${waiting?`<text class="count-a" y="${R*.3}">${waiting}</text>`:`<text class="you-label-a" y="4">you</text>`}</g>`;
-  const empty=N?'':`<text class="hush-a" x="${cx}" y="${cy+R*2.6}">Quiet. Agents appear here as they work.</text>`;
-  const svg=`<defs>${defs}
-    <radialGradient id="youglow-a"><stop offset="0" stop-color="#7d5cff" stop-opacity=".5"/><stop offset=".5" stop-color="#2fb8ff" stop-opacity=".13"/><stop offset="1" stop-color="#2fb8ff" stop-opacity="0"/></radialGradient>
-    <linearGradient id="youcore-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cff"/><stop offset=".55" stop-color="#3a6dff"/><stop offset="1" stop-color="#19d3ff"/></linearGradient>
-  </defs><g class="flows-a">${flows}</g>${stationsSvg}${you}${tokens}${empty}`;
-  const sig=JSON.stringify([W,list.map(s=>[s.key,s.kind,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.doing.project,g.color])]),
-    ships.map(({p})=>[p.key,p.stage,p.from,p.to,p.name,p.title,p.look.color,!!agentStuck(p)]),model.inbox.map(e=>[e.id,e.fyi])]);
-  return {svg,W,H,hits,sig,places};
-}
-
 function viewAgents(target,inboxOnly=false){
   const root=el('section','ag'),find=s=>root.querySelector(s);
   const pref=inboxOnly?{...agentPrefs,preview:false,sound:false,history:false}:agentPrefs;
@@ -1091,7 +888,8 @@ function viewAgents(target,inboxOnly=false){
     <div class="legend-a" role="group" aria-label="Map key" hidden>${agentLegend().map(([title,rows])=>`<div role="group" aria-label="${title}">${rows.map(([mark,text])=>
       `<span class="key-item-a" tabindex="0" role="img" aria-label="${text}">${mark}</span>`).join('')}</div>`).join('')}</div>
     <div class="stage-a">
-      <svg class="sky-a" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Computers, agents and projects"></svg>
+      <div class="space-a" role="group" aria-label="Computers, agents and projects"><canvas class="sky-a"></canvas><div class="hits-a"></div></div>
+      <button class="icon-a reset-a" title="Reset the view" aria-label="Reset the view" data-help="Turns the map back to where it started." hidden>${icon('reset')}</button>
       <div class="sheet-a" role="dialog" hidden></div>
       <div class="peek-a" role="group" aria-label="Task details" hidden></div>
       <div class="note-a" role="status"></div>
@@ -1113,7 +911,7 @@ function viewAgents(target,inboxOnly=false){
     </div>`;
   let disposed=false,paused=false,loading=false,live=false,now=base,offset=0,selected='',model,chosen=null;
   let epoch=0,after=0,serial=0,raw=[],pending=[],runs=[],triage=0,historyEnabled=true,ctx,tries=0;
-  let hosts=new Map(),kinds=new Map(),answers=[],threadJots=[],todos=[],hits=[],skySig='',sheet=null,over=null,known=new Map(),was=null,peek=null,fleetSig='',lead='';
+  let hosts=new Map(),kinds=new Map(),answers=[],threadJots=[],todos=[],hits=[],names=[],sheet=null,over=null,known=new Map(),was=null,peek=null,fleetSig='';
   let keyOpen=!inboxOnly;
   try{keyOpen=(localStorage.getItem('loom-map-key')??(inboxOnly?'0':'1'))==='1';}catch{}
   const order=new Map(),resolved=new Set();
@@ -1163,24 +961,24 @@ function viewAgents(target,inboxOnly=false){
     if(!model)return;
     const h=over||sheet,d=h?.help?{name:h.help[0],what:h.help[1],state:'',act:''}:h?agentDescribe(h,now,model.inbox):
       {...agentDescribe({kind:'you'},now,model.inbox),name:'Aether',
-        what:matchMedia('(hover:none)').matches?'Tap anything on the map to see what it is.':'Point at anything to see what it is. Click it to open it.'};
+        what:matchMedia('(hover:none)').matches?'Tap anything to see what it is. Drag sideways to turn the map.':'Point at anything to see what it is, click to open it, drag to turn the map.'};
     find('.info-a').classList.toggle('need-a',!!d.need);
     for(const [cls,text] of [['b',d.name],['.act-a',d.act],['.what-a',d.what],['.state-a',d.state]]){
       const n=find('.info-a '+cls);if(n.textContent!==text)n.textContent=text;n.title=text;
     }
   }
   function look(ev){
-    const g=ev.target.closest('.sky-a [data-k]'),b=ev.target.closest('[data-help]'),row=ev.target.closest('.fleet-a [data-family]');
+    const g=ev.target.closest('.space-a [data-k]'),b=ev.target.closest('[data-help]'),row=ev.target.closest('.fleet-a [data-family]');
     const next=g?hits[+g.dataset.k]:row?{kind:'task',item:fleet.get(row.dataset.family)}:b?{help:[b.title,b.dataset.help]}:null;
     if(next!==over){over=next;info();}
-    spot(row?.dataset.family||'');
+    spot(row?{family:row.dataset.family}:g&&topicOf(next),!!row);
     if(ev.type!=='pointerover'||ev.pointerType!=='mouse')return;
-    if(next?.kind==='task'&&g?.matches('.task-a'))showPeek(next,g);
+    if(next?.kind==='task'&&g)showPeek(next,g);
     else if(card.contains(ev.target))clearTimeout(peek?.timer);
     else if(peek){clearTimeout(peek.timer);peek.timer=setTimeout(hidePeek,350);}
   }
   root.addEventListener('pointerover',look);root.addEventListener('focusin',look);
-  root.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse'){over=null;info();hidePeek();spot('');}});
+  root.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse'){over=null;info();hidePeek();spot(null);}});
   function filter(key){
     selected=key;chosen=null;
     find('.stream-a .scroll-a').scrollTop=0;
@@ -1210,7 +1008,7 @@ function viewAgents(target,inboxOnly=false){
   }
 
   // THE SHEET: details on demand, for whatever was tapped. Polls refresh it unless a draft is open.
-  function closeSheet(){sheet=null;over=null;pane.hidden=true;pane.classList.remove('wide-a');pane.replaceChildren();info();}
+  function closeSheet(){sheet=null;over=null;pane.hidden=true;pane.classList.remove('wide-a');pane.replaceChildren();info();aim();}
   const textButton=(label,run,cls='')=>{const b=el('button','quiet-a '+cls,label);b.type='button';b.onclick=run;return b;};
   function head(markHtml,title,sub,color){
     const top=el('div','row-a head-a');
@@ -1356,11 +1154,11 @@ function viewAgents(target,inboxOnly=false){
       ()=>{wait.textContent='Could not load more jots.';});
     return box;
   }
-  // THE HOVER CARD: a project's state and jots beside its ship. Everything holds still while it is
-  // open, so a moving ship can be pointed at and the card can be reached.
+  // THE HOVER CARD: a project's state and jots beside its marker. Everything holds still while it is
+  // open, so a moving marker can be pointed at and the card can be reached.
   function hidePeek(){
     if(!peek)return;
-    clearTimeout(peek.timer);peek=null;card.hidden=true;card.replaceChildren();sky.unpauseAnimations?.();
+    clearTimeout(peek.timer);peek=null;card.hidden=true;card.replaceChildren();
   }
   function placePeek(){
     const s=find('.stage-a').getBoundingClientRect(),b=peek.box,w=card.offsetWidth,h=card.offsetHeight;
@@ -1373,7 +1171,7 @@ function viewAgents(target,inboxOnly=false){
     if(peek?.id===h.item.key){clearTimeout(peek.timer);return;}
     hidePeek();
     const p=h.item,top=el('div','row-a head-a'),mark=el('span','badge-a task-badge-a');
-    peek={id:p.key,timer:0,box:g.querySelector('.grab-a').getBoundingClientRect()};
+    peek={id:p.key,timer:0,box:g.getBoundingClientRect()};
     mark.innerHTML=taskMark(p);mark.style.setProperty('--g',p.look.color);
     top.append(mark,el('b','grow-a cut-a',p.name),age(p.t));
     const waits=agentDescribe(h,now,model.inbox).need,said=p.asks[0]?.question||p.threads[0]?.said||'';
@@ -1382,14 +1180,14 @@ function viewAgents(target,inboxOnly=false){
     const row=el('div','row-a acts-a');
     row.append(textButton(waits?'Answer':'Show details',()=>{hidePeek();sheet={kind:'task',item:p};renderSheet();},waits?'go-a':''));
     card.append(row,jotList(p));
-    card.hidden=false;sky.pauseAnimations?.();placePeek();
+    card.hidden=false;placePeek();
   }
   function renderSheet(){
     if(!sheet)return;
     hidePeek();
     pane.classList.remove('wide-a');
     const {kind,item}=sheet,body=document.createDocumentFragment();
-    if(kind==='you'){
+    if(kind==='you'||item.phone){
       const list=inboxFor(()=>true),need=list.filter(e=>!e.fyi).length;
       body.append(head('<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>',
         need?need+' waiting on you':'Nothing waiting on you',list.length>need?(list.length-need)+' to read, no answer needed':'','#ffc575'));
@@ -1397,7 +1195,7 @@ function viewAgents(target,inboxOnly=false){
     }else if(kind==='station'){
       const s=item;
       body.append(head('<svg viewBox="0 0 24 24">'+(agentGlyphs[s.kind]||agentGlyphs.desktop)+'</svg>',s.name,
-        s.agents.length+' agent'+(s.agents.length===1?'':'s'),s.color));
+        s.agents.length+' agent'+(s.agents.length===1?'':'s'),'#8fa9f0'));
       for(const g of s.agents){
         const [st,text]=agentState(g,now),row=el('button','who-a '+st+'-a');
         const path=agentMarks[g.mark];
@@ -1440,7 +1238,7 @@ function viewAgents(target,inboxOnly=false){
       body.append(jotList(p));
     }
     pane.replaceChildren(body);pane.hidden=false;
-    info();
+    info();aim();
   }
   function refreshSheet(){
     if(!sheet||pane.contains(document.activeElement)&&document.activeElement.tagName==='TEXTAREA')return;
@@ -1454,15 +1252,11 @@ function viewAgents(target,inboxOnly=false){
     return hits.find(x=>x.kind===h.kind&&id(x)===id(h))||h.kind==='task'&&hits.find(x=>x.kind==='task'&&x.item.family===h.item.family)||h;
   }
   function pick(target){
-    const g=target.closest('[data-k]');
-    if(!g){closeSheet();return;}
-    const h=hits[+g.dataset.k];
-    if(!h)return;
+    const g=target.closest('[data-k]'),h=g?hits[+g.dataset.k]:over;
+    if(!h||h.help){closeSheet();return;}
     sheet=h;over=null;renderSheet();
     if(pref.history&&h.kind==='agent')filter(h.item.key);
   }
-  sky.onclick=ev=>pick(ev.target);
-  sky.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();pick(ev.target);}};
   root.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&sheet)closeSheet();});
 
   // Where a task is: its stage and holder, what the user last asked, the latest agent message,
@@ -1491,13 +1285,76 @@ function viewAgents(target,inboxOnly=false){
     return body;
   }
 
-  // THE PROJECT LIST beside the map. Pointing at a project dims every other ship.
-  const fleet=new Map();
-  function spot(family){
-    if(!family&&!lead)return;
-    lead=family;sky.classList.toggle('spot-a',!!family);
-    for(const g of sky.querySelectorAll('.task-a'))g.classList.toggle('lit-a',!!family&&hits[+g.dataset.k]?.item.family===family);
+  // THE VIEW. Dragging turns the map. A project pointed at in the list, or whatever is open, is a
+  // topic: the map turns and closes in until all of its stops stand apart, and the rest dims.
+  const fleet=new Map(),space=find('.space-a'),reset=find('.reset-a'),painter=agentPainter(sky,find('.hits-a'));
+  const calm=matchMedia('(prefers-reduced-motion:reduce)'),homeYaw=.35;
+  let scene=null,cam=null,yaw=homeYaw,pitch=null,pointed=null,framed='',focus=[],drag=null,ticks=0,last=0,frame=0;
+  const topicOf=h=>h?.kind==='task'?{family:h.item.family}:h?.kind==='station'?{body:h.item.key}:h?.kind==='agent'?{body:h.item.device.toLowerCase()}:null;
+  const level=()=>scene.phone?1.05:.5,room=()=>({right:sheet&&scene.W>760?394:0});
+  // Pointing marks a topic after a moment, so crossing the list does not swing the map about.
+  function spot(topic,turn=false){
+    clearTimeout(spot.timer);
+    if(JSON.stringify(topic||null)!==JSON.stringify(pointed&&pointed.topic))
+      spot.timer=setTimeout(()=>{pointed=topic?{topic,turn}:null;aim();},180);
   }
+  function aim(){
+    if(!scene)return;
+    const topic=pointed?.turn?pointed.topic:topicOf(sheet),next=JSON.stringify([topic,scene.W,scene.sig]);
+    painter.focus(pointed?.topic||topic);
+    const bodies=topic?agentRelated(scene,topic):[scene.sun,...scene.bodies];
+    const turned=topic&&framed!==next&&JSON.stringify(topic)!==JSON.stringify(JSON.parse(framed||'[null]')[0]);
+    if(turned&&bodies.length>1)yaw=agentAim(bodies,[scene.sun,...scene.bodies],{yaw,pitch},scene.W,scene.H,{...room(),most:2.4}).yaw;
+    framed=next;
+    // The top of each route has to fit as well.
+    focus=bodies.concat(scene.legs.filter(l=>!topic||(topic.family?l.family===topic.family:bodies.includes(l.a)&&bodies.includes(l.b)))
+      .map(l=>{const [x,y,z]=l.pts[l.pts.length>>1];return {x,y,z,r:0};}));
+    focus.most=topic?2.4:9;
+    reset.hidden=!topic&&Math.abs(Math.sin((yaw-homeYaw)/2))<.02&&pitch===level();
+  }
+  function tick(t){
+    if(disposed)return;
+    frame=requestAnimationFrame(tick);
+    const dt=Math.min(100,t-last);
+    if(!scene||dt<(calm.matches&&!drag?250:24))return;
+    last=t;
+    if(!calm.matches&&!peek)ticks+=dt;
+    const goal=agentFrame(focus,yaw+(calm.matches||drag?0:.07*Math.sin(ticks/9000)),pitch,scene.W,scene.H,{...room(),most:focus.most});
+    if(!cam||calm.matches)cam=goal;
+    else if(!peek){
+      const k=1-Math.exp(-dt/(drag?50:300));
+      goal.yaw=cam.yaw+Math.atan2(Math.sin(goal.yaw-cam.yaw),Math.cos(goal.yaw-cam.yaw));
+      for(const n in goal)cam[n]+=(goal[n]-cam[n])*k;
+    }
+    painter.draw(cam,ticks,dt);
+  }
+  space.onpointerdown=ev=>{if(ev.button===0)drag={id:ev.pointerId,x:ev.clientX,y:ev.clientY,yaw,pitch,moved:false};};
+  space.onpointermove=ev=>{
+    if(!drag){
+      // A route is too thin for a button of its own.
+      if(ev.pointerType!=='mouse'||ev.target.closest('[data-k]')||!scene)return;
+      const b=space.getBoundingClientRect(),k=painter.route(ev.clientX-b.left,ev.clientY-b.top),h=k==null?null:hits[k];
+      space.classList.toggle('on-a',!!h);
+      if(h!==over){over=h;info();spot(topicOf(h));}
+      return;
+    }
+    if(ev.pointerId!==drag.id)return;
+    const dx=ev.clientX-drag.x,dy=ev.clientY-drag.y;
+    if(!drag.moved&&Math.hypot(dx,dy)<6)return;
+    if(!drag.moved){drag.moved=true;hidePeek();space.setPointerCapture(ev.pointerId);space.classList.add('turn-a');}
+    yaw=drag.yaw-dx*.007;
+    if(ev.pointerType==='mouse')pitch=Math.max(.12,Math.min(1.35,drag.pitch+dy*.005));
+    reset.hidden=false;
+  };
+  space.onpointerup=space.onpointercancel=()=>{space.classList.remove('turn-a');space.dataset.moved=drag?.moved?'1':'';drag=null;};
+  space.onclick=ev=>{if(space.dataset.moved)space.dataset.moved='';else pick(ev.target);};
+  space.onkeydown=ev=>{
+    const by={ArrowLeft:.2,ArrowRight:-.2}[ev.key];
+    if(by){ev.preventDefault();yaw+=by;reset.hidden=false;}
+  };
+  reset.onclick=()=>{yaw=homeYaw;pitch=level();closeSheet();};
+
+  // THE PROJECT LIST beside the map.
   function listFleet(){
     const rows=agentFleet(model.tasks),box=find('.fleet-a'),next=JSON.stringify(rows.map(r=>[r.family,r.name,r.look.color,r.lines]));
     for(const r of rows)fleet.set(r.family,r.item);
@@ -1505,7 +1362,7 @@ function viewAgents(target,inboxOnly=false){
     fleetSig=next;box.hidden=!rows.length;
     box.replaceChildren(el('h2','','Projects'));
     for(const r of rows){
-      const b=el('button','ship-row-a'+(r.rank===3?' rest-a':'')),mark=el('span','badge-a task-badge-a'),text=el('span','grow-a');
+      const b=el('button','project-a'+(r.rank===3?' rest-a':'')),mark=el('span','badge-a task-badge-a'),text=el('span','grow-a');
       b.type='button';b.dataset.family=r.family;mark.innerHTML=taskMark(r);mark.style.setProperty('--g',r.look.color);
       text.append(el('b','cut-a',r.name));
       for(const l of r.lines){const s=el('span','sub-a',l.text);s.style.color=l.color;text.append(s);}
@@ -1515,19 +1372,18 @@ function viewAgents(target,inboxOnly=false){
     }
   }
   function drawSky(){
-    const width=Math.round(sky.clientWidth||root.clientWidth||800);
-    const out=agentSky(model,now,{width,kinds,order,esc,was,still:matchMedia('(prefers-reduced-motion:reduce)').matches});
+    const width=Math.round(space.clientWidth||root.clientWidth||800);
+    const out=agentSky(model,now,{width,kinds,order,names,was});
     hits=out.hits;
-    if(out.sig===skySig)return;
-    skySig=out.sig;was=out.places;
-    sky.setAttribute('viewBox','0 0 '+out.W+' '+out.H);
-    sky.style.height=out.H+'px';
-    sky.innerHTML=out.svg;
-    for(const m of sky.querySelectorAll('.move-a'))m.beginElement?.();
-    spot(lead);
+    if(out.sig===scene?.sig)return;
+    if(pitch==null||scene&&scene.phone!==out.phone)pitch=out.phone?1.05:.5;
+    scene=out;was=out.places;
+    space.style.height=out.H+'px';
+    painter.set(out);aim();
   }
-  const watch=new ResizeObserver(()=>{if(model&&Math.round(sky.clientWidth)!==JSON.parse(skySig||'[0]')[0])drawSky();});
-  watch.observe(sky);
+  const watch=new ResizeObserver(()=>{if(model&&Math.round(space.clientWidth)!==scene?.W)drawSky();});
+  watch.observe(space);
+  frame=requestAnimationFrame(tick);
 
   function detail(){
     const d=find('.detail-a');
@@ -1654,7 +1510,7 @@ function viewAgents(target,inboxOnly=false){
           const entries=typeof aclNow==='undefined'?[]:aclNow.entries;
           hosts=agentHosts(inventory?.text||'',origin,data.host,entries);
           kinds=agentKinds(inventory?.text||'');
-          const names=[...new Set(hosts.values())];
+          names=[...new Set(hosts.values())];
           if(names.length>=3)pref.sampleDevices=[hosts.get('Loom host'),...names.filter(n=>n!==hosts.get('Loom host'))].slice(0,3);
         }
         const update=reset||++tries%5===0||data.events.some(e=>e.seq)||triage!==data.triage_start;
@@ -1703,7 +1559,7 @@ function viewAgents(target,inboxOnly=false){
   },1000);
   document.addEventListener('visibilitychange',poll);
   stopAgents=()=>{
-    disposed=true;clearInterval(timer);clearInterval(clock);abort.abort();watch.disconnect();
+    disposed=true;cancelAnimationFrame(frame);clearTimeout(spot.timer);clearInterval(timer);clearInterval(clock);abort.abort();watch.disconnect();
     document.removeEventListener('visibilitychange',poll);
     if(ctx)ctx.close();
   };

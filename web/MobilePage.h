@@ -269,6 +269,7 @@ function el(tag,cls,text){
   return node;
 }
 )HTML"
+#include "web/AetherMap.h"
 #include "web/Agents.h"
 R"HTML(
 /* Structural tags (type:, asserted:, ...) are noise at phone width; the full set is on the jot. */

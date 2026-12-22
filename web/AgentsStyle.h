@@ -1,5 +1,5 @@
 R"AGENTS(
-/* Open space, so the agents' light reads: computers as stations round you, agents docked to them, projects as ships between. */
+/* A chart of space: computers as planets, stations and ships round you, and the routes projects take between them. */
 #list:has(.ag){background:radial-gradient(ellipse at 50% 0,#1a1f4a,transparent 60%),#070b18;padding:20px 24px 48px}
 #side{overflow-y:auto}
 .ag{--edge:#26335a;--muted:#9daec7;--mint:#58f2c8;--gold:#ffc575;--cyan:#6adfff;
@@ -20,11 +20,6 @@ R"AGENTS(
 .ag .mono-a{font:11px var(--fixed);color:var(--muted)}
 .ag .error-a{color:var(--gold);margin-bottom:10px}
 @keyframes a-breathe{50%{opacity:.4}}
-@keyframes a-spin{to{transform:rotate(360deg)}}
-@keyframes a-flow{to{stroke-dashoffset:-11}}
-@keyframes a-burn{from{transform:scaleX(.82)}}
-@keyframes a-glow{50%{opacity:.55}}
-@keyframes a-ring{50%{transform:scale(1.13);stroke-opacity:.3}}
 @keyframes a-in{from{opacity:0;transform:translateX(14px)}}
 @keyframes a-up{from{opacity:0;transform:translateY(18px)}}
 
@@ -67,101 +62,31 @@ R"AGENTS(
 
 /* The stage. */
 .ag .stage-a{flex:1;min-width:0;position:relative;border-radius:22px;overflow:hidden;border:1px solid #33459055;
-  /* The lit edge of a planet far below, stars in tiles that never line up, and haze. */
-  background:radial-gradient(circle 900px at 88% calc(100% + 670px),#050818 calc(100% - 130px),#17508f calc(100% - 118px),#2b7fd866 calc(100% - 96px),transparent),
-    radial-gradient(1.3px 1.3px at 41px 67px,#fff,transparent) 0 0/331px 283px,
-    radial-gradient(1px 1px at 203px 151px,#cfe0ffcc,transparent) 0 0/331px 283px,
-    radial-gradient(1.6px 1.6px at 187px 31px,#a9d4ff,transparent) 0 0/439px 367px,
-    radial-gradient(.9px .9px at 23px 117px,#ffffffa6,transparent) 0 0/167px 149px,
-    radial-gradient(.8px .8px at 97px 43px,#ffffff8c,transparent) 0 0/113px 131px,
-    radial-gradient(ellipse 50% 46% at 50% 50%,#4a2fb24d,transparent 70%),
+  background:radial-gradient(ellipse 50% 46% at 50% 50%,#4a2fb24d,transparent 70%),
     radial-gradient(ellipse 60% 50% at 8% 4%,#0d7fa440,transparent 70%),
     radial-gradient(ellipse 40% 60% at 92% 20%,#a11d8a33,transparent 70%),
     linear-gradient(135deg,#060a20,#0d0827 55%,#020f1e);
   box-shadow:0 24px 70px #01030c99,inset 0 1px #ffffff12}
-.ag .sky-a{display:block;width:100%;height:auto;overflow:visible;user-select:none}
-.ag .sky-a text{font-family:Geist,var(--sans);text-anchor:middle;paint-order:stroke;stroke:#0a0c26;
-  stroke-width:5px;stroke-linejoin:round}
-.ag .sky-a [data-k]{cursor:pointer;outline:none}
-.ag .name-a{font-size:15px;font-weight:600;fill:#f2f5ff;letter-spacing:.01em}
-.ag .doing-a{font-size:12.5px}
-.ag .hush-a{font-size:13px;fill:var(--muted)}
-
-/* Computers. */
-.ag .aura-a{pointer-events:none;transition:opacity .6s}
-.ag .base-a{fill:color-mix(in srgb,var(--c) 20%,#0b1032);stroke:var(--c);stroke-width:1.6;transition:stroke-width .2s}
-.ag .orbit-a{fill:none;stroke:var(--c);stroke-opacity:.45;stroke-width:1.6;transform-box:fill-box;transform-origin:center}
-.ag .rim-a{stroke-width:1.2}
-.ag .cabins-a{stroke-width:6;stroke-dasharray:16 25.89}
-.ag .glyph-a{fill:none;stroke:var(--c);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.ag .dock-a:hover .base-a,.ag .dock-a:focus-visible .base-a{stroke-width:3}
-.ag .station-a.live-a .orbit-a{stroke-opacity:.85;animation:a-spin 40s linear infinite}
-.ag .station-a.live-a .aura-a{animation:a-glow 3.4s ease-in-out infinite}
-.ag .station-a.warm-a .aura-a{opacity:.6}
-.ag .station-a.dormant-a .aura-a{opacity:.18}
-.ag .station-a.dormant-a .dock-a{opacity:.5;filter:saturate(.35)}
-.ag .station-a.wait-a .orbit-a{stroke:var(--gold);stroke-opacity:.9;animation:a-spin 40s linear infinite}
-
-/* Agents. */
-.ag .disc-a{fill:color-mix(in srgb,var(--g) 24%,#0a0e2c);stroke:var(--g);stroke-width:1.5}
-.ag .sign-a{fill:none;stroke:var(--g);stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
-.ag .sky-a .letter-a{font-size:13px;font-weight:700;fill:var(--g);stroke:none}
-.ag .spin-a{fill:none;stroke:var(--g);stroke-width:1.8;stroke-dasharray:7 6;opacity:0;
-  transform-box:fill-box;transform-origin:center}
-.ag .agent-a{transition:opacity .5s}
-.ag .agent-a:hover .disc-a,.ag .agent-a:focus-visible .disc-a{stroke-width:3}
-.ag .agent-a.live-a .spin-a{opacity:.95;animation:a-spin 2.6s linear infinite}
-.ag .agent-a.live-a .disc-a{filter:drop-shadow(0 0 7px var(--g))}
-.ag .agent-a.warm-a{opacity:.82}
-.ag .agent-a.dormant-a{opacity:.36;filter:grayscale(.75)}
-.ag .agent-a.wait-a{opacity:1;filter:none}
-.ag .agent-a.wait-a .spin-a{opacity:1;stroke:var(--gold);stroke-dasharray:none;animation:a-ring 1.8s ease-in-out infinite}
-
-/* Courses: a line of moving lights through open space, in the project's color. */
-.ag .flow-a{fill:none;stroke-width:3.2;stroke-dasharray:.1 10.9;stroke-linecap:round;opacity:.85;animation:a-flow 1.2s linear infinite}
-.ag .flow-a.faint-a{stroke-width:2.4;opacity:.4}
-.ag .path-a{fill:none;stroke-width:1.2;stroke-opacity:.4;stroke-dasharray:1 7;stroke-linecap:round}
-/* A line is too thin to point at, so each has a wide unseen twin. */
-.ag .reach-a{fill:none;stroke:transparent;stroke-width:18;pointer-events:stroke;cursor:pointer}
-
-/* Ships: the disc is the project, the ring round it is how the project is doing. */
-.ag .hull-a,.ag .fin-a,.ag .bell-a{stroke:color-mix(in srgb,var(--p) 65%,#fff);stroke-width:1.3;stroke-linejoin:round}
-.ag .hull-a{fill:color-mix(in srgb,var(--p) 24%,#2b3566)}
-.ag .fin-a{fill:color-mix(in srgb,var(--p) 45%,#131a40)}
-.ag .bell-a{fill:#0c1236}
-.ag .glass-a{fill:none;stroke:#eaf4ff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.ag .plume-a{pointer-events:none;transform-box:fill-box;transform-origin:100% 50%;animation:a-burn .42s ease-in-out infinite alternate}
-.ag .core-a{fill:#fff;opacity:.85;animation-duration:.27s}
-.ag .grab-a{fill:transparent}
-.ag .face-a{fill:var(--p);stroke:#ffffffb0;stroke-width:1.2;filter:drop-shadow(0 0 9px color-mix(in srgb,var(--p) 70%,transparent))}
-.ag .task-icon-a{fill:none;stroke:#0a0e2c;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
-.ag .state-ring-a{fill:#0a0e2c;stroke:var(--s);stroke-width:2.2;transform-box:fill-box;transform-origin:center}
-.ag .task-a.live-a .state-ring-a{stroke-dasharray:12 9.5;animation:a-spin 3.2s linear infinite}
-.ag .task-a.wait-a .state-ring-a{stroke-width:2.8;animation:a-ring 2s ease-in-out infinite}
-.ag .task-a.stuck-a .state-ring-a{stroke:#ff6b81;stroke-width:2.8;animation:a-ring 1.3s ease-in-out infinite}
-.ag .task-a{transition:opacity .25s}
-.ag .task-a.rest-a{opacity:.8}
-.ag .spot-a .task-a:not(.lit-a){opacity:.15}
-.ag .task-a:hover,.ag .task-a:focus-visible,.ag .task-a.lit-a{opacity:1}
-.ag .task-a:hover .face-a,.ag .task-a:focus-visible .face-a,.ag .task-a.lit-a .face-a{stroke:#fff;stroke-width:3}
-.ag .flag-a circle{fill:var(--s);stroke:#0a0e2c;stroke-width:1.5}
-.ag .stuck-a .flag-a circle{fill:#ff6b81}
-.ag .sky-a .flag-a text{font-size:13.5px;font-weight:800;fill:#0a0e2c;stroke:none}
-.ag .sky-a [style*=text-anchor] text,.ag .sky-a text[style*=text-anchor]{text-anchor:inherit}
-.ag .sky-a .task-name-a{font-size:13.5px;font-weight:600;fill:color-mix(in srgb,var(--p) 60%,#fff)}
-.ag .sky-a .task-status-a{font-size:12px;fill:var(--s)}
-.ag .sky-a .stuck-a .task-status-a{fill:#ff6b81}
+/* The map is a canvas. Over each thing on it lies an unseen button, moved along with it. */
+.ag .space-a{position:relative;overflow:hidden;min-height:320px;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.ag .space-a.on-a{cursor:pointer}
+.ag .space-a.turn-a,.ag .space-a.turn-a .hit-a{cursor:grabbing}
+.ag .sky-a{display:block;width:100%;height:100%}
+.ag .hits-a{position:absolute;inset:0;isolation:isolate}
+.ag .hit-a,.ag .hit-a:hover{position:absolute;left:0;top:0;padding:0;border:0;border-radius:50%;background:none;touch-action:pan-y}
+.ag .hit-a.task-a:hover,.ag .hit-a.agent-a:hover{box-shadow:0 0 0 2px #fff}
+.ag .reset-a{position:absolute;left:12px;bottom:12px;background:#141a45cc}
 
 /* The projects beside the map. */
 .ag .fleet-a{flex:none;width:204px;padding:10px 6px;border-radius:14px;border:1px solid #33459077;background:linear-gradient(200deg,#0b3a63,#20196b)}
 .ag .fleet-a h2{padding:2px 8px 8px;font-size:13px}
-.ag .ship-row-a{width:100%;gap:10px;align-items:flex-start;padding:7px 8px;background:none;border-color:transparent;border-radius:11px}
-.ag .ship-row-a:hover,.ag .ship-row-a:focus-visible{background:#ffffff1a;border-color:transparent}
-.ag .ship-row-a b{display:block;font-size:13.5px;font-weight:600;color:#fff}
-.ag .ship-row-a .sub-a{line-height:1.35}
-.ag .ship-row-a.rest-a{opacity:.7}
+.ag .project-a{width:100%;gap:10px;align-items:flex-start;padding:7px 8px;background:none;border-color:transparent;border-radius:11px}
+.ag .project-a:hover,.ag .project-a:focus-visible{background:#ffffff1a;border-color:transparent}
+.ag .project-a b{display:block;font-size:13.5px;font-weight:600;color:#fff}
+.ag .project-a .sub-a{line-height:1.35}
+.ag .project-a.rest-a{opacity:.7}
 
-/* The hover card beside a ship. */
+/* The hover card beside a marker. */
 .ag .peek-a{position:absolute;z-index:5;width:min(330px,calc(100% - 16px));max-height:calc(100% - 16px);overflow:auto;padding:12px;
   border-radius:16px;scrollbar-width:thin;scrollbar-color:#3b4d8a transparent;background:linear-gradient(160deg,#241c66fa,#0b1c48fa);
   border:1px solid #6478c8;box-shadow:0 18px 50px #01030cb3}
@@ -175,15 +100,6 @@ R"AGENTS(
 .ag .jots-head-a{margin:9px 0 3px;font-size:11.5px;color:var(--muted)}
 .ag .jot-row-a{width:100%;padding:6px 8px;background:none;border-color:transparent;font-size:12.5px;color:#dbe4f7}
 .ag .jot-row-a svg{width:13px;height:13px;opacity:.6}
-
-/* You. */
-.ag .ring-a{fill:none;stroke:#8fb2ff;stroke-opacity:.35;stroke-width:1.2;transform-box:fill-box;transform-origin:center}
-.ag .you-a.wait-a .ring-a{stroke:var(--gold);stroke-opacity:1;stroke-width:2.6;animation:a-ring 2.2s ease-in-out infinite}
-.ag .weave-a{animation:a-spin 48s linear infinite;transform-box:fill-box;transform-origin:center}
-.ag .weave-a ellipse{fill:none;stroke:#fff;stroke-opacity:.36;stroke-width:1}
-.ag .sky-a .count-a{font-size:28px;font-weight:700;fill:#fff;stroke:none}
-.ag .sky-a .you-label-a{font:600 11px var(--fixed);letter-spacing:.24em;fill:#fff;stroke:none;text-transform:uppercase}
-.ag .pip-a{fill:#a8dcff;opacity:.85}
 
 /* The sheet: details for whatever was tapped. */
 .ag .sheet-a{position:absolute;top:14px;right:14px;width:min(380px,calc(100% - 28px));max-height:calc(100% - 28px);
@@ -234,7 +150,6 @@ R"AGENTS(
 .ag .who-a:hover{background:#ffffff0f}
 .ag .who-a .badge-a{width:28px;height:28px}
 .ag .who-a b{display:block;font-size:13.5px;color:#eef3ff}
-.ag .who-a.dormant-a{opacity:.5}
 .ag .state-line-a{display:flex;align-items:center;gap:7px;margin:4px 0 8px;font-size:12.5px;color:var(--muted)}
 .ag .state-line-a.live-a{color:var(--mint)}
 .ag .state-line-a.wait-a{color:var(--gold)}

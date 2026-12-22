@@ -4,14 +4,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../web/Agents.h'), 'utf8');
+const script = file => {
+    const source = fs.readFileSync(path.join(__dirname, '../web', file), 'utf8');
+    return source.slice(source.indexOf('R"AGENTS(')+9, source.lastIndexOf(')AGENTS"'));
+};
 const names = 'agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,'+
     'agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,agentName,agentLetter,'+
-    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet';
+    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues';
 const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,
     agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,
-    agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet} = vm.runInNewContext(source.slice(source.indexOf('R"AGENTS(')+9,
-    source.lastIndexOf(')AGENTS"')) + '\n({'+names+'})',{URL,URLSearchParams});
+    agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,
+    agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues} =
+    vm.runInNewContext(script('AetherMap.h') + script('Agents.h') + '\n({'+names+'})',{URL,URLSearchParams});
 
 const now = 4_000_000;
 function event(secondsAgo, kind, extra={}) {
@@ -274,27 +278,56 @@ test('a reply that was only saved can be sent from the jot, with or without more
     assert.deepEqual(bodies,[{id:10,action:'send'},{id:10,action:'send',text:'and this'}]);
 });
 
-test('the sky shows each computer, its agents, a ship per task and what waits on you', () => {
+// Where each body lands on the screen, seen from one side.
+const shown = (sky,yaw,pitch=.5) => {
+    const all = [sky.sun,...sky.bodies], c = agentFrame(all,yaw,pitch,sky.W,sky.H);
+    return all.map(b=>({b,...agentProject(c,b.x,b.y,b.z)}));
+};
+const numbers = v => {
+    if(typeof v==='number')assert.ok(Number.isFinite(v));
+    else if(Array.isArray(v))v.forEach(numbers);
+};
+
+test('the map shows each computer, its agents, a marker per task and what waits on you', () => {
     const ev = [
         event(4000,'start',{agent:'claude',device:'gpu',task:'old'}),
         event(3990,'finish',{agent:'claude',device:'gpu',task:'old'}),
         event(30,'reply',{id:9,seq:1,summary:'swap the icon'}),
         event(20,'start',{id:9,agent:'claude',device:'build',task:'r2'}),
-        event(5,'question',{agent:'codex',device:'build',summary:'Which size?'})
+        event(5,'question',{agent:'codex',device:'build',task:'icon',summary:'Which size?',reply_name:'r'})
     ];
     const m = agentModel(ev,now,60,[],new Map(),[],[{id:9,tags:['agent:working'],summary:'App icon'}],[]);
-    const sky = agentSky(m,now,{width:900});
-    assert.match(sky.svg,/aria-label="build"/);
-    assert.match(sky.svg,/aria-label="gpu"/);
-    assert.match(sky.svg,/class="agent-a[^"]*live-a"[^>]*aria-label="Claude on build"/);
-    assert.match(sky.svg,/class="station-a dormant-a"/);
-    assert.match(sky.svg,/class="task-a live-a"[^>]*aria-label="App icon: Running"/);
-    assert.ok(sky.hits.some(h=>h.kind==='task'&&h.item.threads[0]?.id===9&&h.item.place==='build'));
-    assert.doesNotMatch(sky.svg,/road|NaN|undefined/);
-    assert.match(sky.svg,/class="plume-a"/,'its engine is lit');
+    const sky = agentSky(m,now,{width:900}), body = name => sky.bodies.find(b=>b.name===name);
+    assert.ok(body('build').live&&body('build').wait);
+    assert.ok(body('gpu')&&!body('gpu').live);
+    assert.ok(sky.hits.some(h=>h.label==='Claude on build'));
+    const token = sky.tokens.find(t=>t.p.threads[0]?.id===9);
+    assert.ok(token.running);
+    assert.equal(token.home,body('build'));
+    assert.match(sky.hits[token.k].label,/^App icon: Running/);
+    assert.equal(token.way.a.phone,true,'your reply left from the phone');
+    for(const l of sky.legs)numbers(l.pts);
+    for(const t of sky.tokens)numbers(agentTokenAt(t,5000));
     assert.equal(agentSky(m,now,{width:900}).sig,sky.sig);
     assert.ok(sky.H>sky.W*.4);
     assert.ok(agentSky(m,now,{width:380}).H>380);
+});
+
+test('a server is a planet, a laptop a large ship and the phone a small one', () => {
+    const kinds = agentKinds('| **rack** | .5 | Home server |\n| **travel** | .6, 192.0.2.7 (VPN) | Laptop |\n| **disk** | .8 | Synology NAS |');
+    const hosts = agentHosts('| **travel** | .6, 192.0.2.7 (VPN) | Laptop |','http://198.51.100.2:7700','rack');
+    assert.equal(hosts.get('198.51.100.6'),'travel');
+    assert.equal(hosts.get('192.0.2.7'),'travel');
+    const sky = agentSky(agentModel([],now,60,[]),now,{width:900,kinds,names:['rack','travel','disk']});
+    const form = Object.fromEntries(sky.bodies.map(b=>[b.name,b.form])), size = Object.fromEntries(sky.bodies.map(b=>[b.name,b.r]));
+    assert.deepEqual(form,{Phone:'scout',rack:'planet',travel:'cruiser',disk:'ringed'});
+    assert.ok(size.travel>size.Phone*1.5);
+    for(const f of Object.values(agentForms))assert.ok(agentFormKey[f],f+' is in the key');
+    for(const [name,{v,f}] of Object.entries(agentShapes)){
+        assert.ok(agentHues[name]);
+        for(const c of v)numbers(plain(c));
+        assert.ok(f.every(q=>q.c.length>2&&q.c.every(i=>v[i])),name);
+    }
 });
 
 test('an old reply on a jot that no longer carries replied is not queued', () => {
@@ -362,7 +395,7 @@ test('anything on the map can be described, and says whether it needs you', () =
         event(5,'question',{agent:'codex',device:'build',task:'icon',summary:'Which size?',reply_name:'r'})
     ];
     const model = agentModel(ev,now,60,[]);
-    const {hits,svg} = agentSky(model,now,{width:900});
+    const {hits} = agentSky(model,now,{width:900});
     const told = hits.map(h=>agentDescribe(h,now,model.inbox));
     assert.ok(told.every(d=>d.name&&d.what&&d.state&&d.act));
     assert.ok(told.every(d=>!/undefined|NaN/.test(JSON.stringify(d))));
@@ -372,7 +405,7 @@ test('anything on the map can be described, and says whether it needs you', () =
     assert.match(by('Codex on build').act,/^Needs you/);
     assert.match(by('You').state,/1 thing is waiting on you/);
     assert.ok(hits.some(h=>h.kind==='task'&&h.item.stage==='yours'&&h.item.from==='build'));
-    assert.match(svg,/class="reach-a" data-k=/);
+    assert.ok(told.some(d=>d.name==='Your phone'));
 });
 
 test('links in a message are found without the punctuation around them', () => {
@@ -438,12 +471,15 @@ test('a project waits on you and is worked on elsewhere at the same time', () =>
     assert.deepEqual(plain(m.tasks.filter(p=>p.tag==='site').map(p=>[p.place,p.stage])),[['laptop','done']]);
     const sky = agentSky(m,now,{width:900});
     const color = agentLook('app',known).color;
-    assert.equal(sky.svg.split(`class="flow-a`).length-1,2);
-    assert.ok(sky.svg.includes(`style="--g:${color}" aria-label="Claude on laptop"`));
+    const legs = sky.legs.filter(l=>l.family==='app'&&!l.past);
+    assert.deepEqual(plain(legs.map(l=>[l.a.name,l.b.name,l.color])).sort(),[['You','laptop',color],['build','Phone',color]].sort());
+    assert.equal(sky.bodies.find(b=>b.name==='laptop').shown[0].color,color);
+    // Quiet work keeps the route it took between the two computers.
+    assert.deepEqual(plain(sky.legs.filter(l=>l.family==='site').map(l=>[l.a.name,l.b.name,l.past])),[['build','laptop',true]]);
     assert.deepEqual([...sky.places.get('app')].sort(),['You','laptop']);
 });
 
-test('a ship flies while queued, and travels once when it changes hands', () => {
+test('a project flies while queued, and travels once when it changes hands', () => {
     const jots = [{id:9,tags:['replied','app'],summary:'App icon'}];
     const ev = [
         event(300,'notify',{id:9,seq:1,agent:'claude',device:'build',summary:'Which size?'}),
@@ -451,13 +487,13 @@ test('a ship flies while queued, and travels once when it changes hands', () => 
     ];
     const queued = agentModel(ev,now,60,[],new Map(),[],jots,[]);
     assert.equal(queued.tasks[0].stage,'queued');
-    const sky = agentSky(queued,now,{width:900});
-    assert.match(sky.svg,/animateMotion dur="10s"[^>]*rotate="auto"/);
-    assert.doesNotMatch(agentSky(queued,now,{width:900,still:true}).svg,/animateMotion/);
+    const sky = agentSky(queued,now,{width:900}), [token] = sky.tokens;
+    assert.ok(token.flying);
+    assert.notDeepEqual(plain(agentTokenAt(token,1000)),plain(agentTokenAt(token,4000)));
     ev.push(event(5,'start',{id:9,agent:'claude',device:'build',task:'r'}));
     const running = agentModel(ev,now,60,[],new Map(),[],[{...jots[0],tags:['agent:working','app']}],[]);
-    assert.match(agentSky(running,now,{width:900,was:sky.places}).svg,/class="move-a"/);
-    assert.doesNotMatch(agentSky(running,now,{width:900}).svg,/class="move-a"/);
+    assert.ok(agentSky(running,now,{width:900,was:sky.places}).tokens[0].once.length);
+    assert.ok(!agentSky(running,now,{width:900}).tokens[0].once);
 });
 
 test('the project list has one row per project, the ones that need you first', () => {
@@ -485,15 +521,32 @@ test('a finished jot whose message was read waits for nobody', () => {
     assert.equal(stage(['notify:seen','for:human'],90000000),'read');
 });
 
-test('any number of stations and ships stays inside the map', () => {
+test('any number of computers stays inside the map from every side', () => {
     for(const width of [360,900,1500])for(let n=1;n<9;n++){
         const ev = Array.from({length:n},(_,i)=>event(20+i,'start',{agent:'claude',device:'pc'+i,task:'t'+i,project:'job'+i,summary:'Busy'}));
-        const sky = agentSky(agentModel(ev,now,60,[]),now,{width,still:true});
-        assert.doesNotMatch(sky.svg,/NaN|undefined/);
-        const spots = [...sky.svg.matchAll(/translate\((-?[\d.]+) (-?[\d.]+)\)[^>]*aria-label/g)];
-        assert.ok(spots.length>n);
-        for(const [,x,y] of spots)assert.ok(+x>=0&&+x<=sky.W&&+y>=0&&+y<=sky.H,width+' '+n+' '+x+','+y);
+        const sky = agentSky(agentModel(ev,now,60,[]),now,{width});
+        assert.ok(sky.bodies.length>Math.min(n,7));
+        for(let yaw=0;yaw<6.3;yaw+=.4)for(const pitch of [.12,.5,1.35])for(const {b,x,y,s} of shown(sky,yaw,pitch))
+            assert.ok(x-b.r*s>=0&&x+b.r*s<=sky.W&&y-b.r*s>=0&&y+b.r*s<=sky.H,[width,n,yaw,pitch,b.name,x,y].join(' '));
     }
+});
+
+test('turning the map to a project sets its stops apart and closes in on them', () => {
+    const known = tags('app');
+    const ev = ['one','two','three','four','five','six'].map((device,i)=>event(3000-i*400,'write',{id:20+i,seq:i+1,agent:'claude',device,summary:i<3?'App step':'Step',topic:i<3?'app':''}));
+    const sky = agentSky(agentModel(ev,now,60,[],new Map(),[],[],[],known),now,{width:900});
+    const stops = agentRelated(sky,{family:'app'}), all = [sky.sun,...sky.bodies];
+    assert.deepEqual(plain(stops.map(b=>b.name)).sort(),['one','three','two']);
+    const gap = c => {
+        const at = stops.map(b=>agentProject(c,b.x,b.y,b.z));
+        return Math.min(...at.flatMap((p,i)=>at.slice(0,i).map(q=>Math.hypot(p.x-q.x,p.y-q.y))));
+    };
+    const c = agentAim(stops,all,{yaw:0,pitch:.5},sky.W,sky.H,{most:2.4});
+    assert.ok(gap(c)>120,'stops are '+gap(c)+' apart');
+    assert.ok(c.zoom>=agentFrame(all,c.yaw,.5,sky.W,sky.H).zoom);
+    // A computer brings along whatever its routes lead to, and one with none at least shows you.
+    assert.ok(agentRelated(sky,{body:'two'}).length===3);
+    assert.deepEqual(plain(agentRelated(sky,{body:'six'}).map(b=>b.name)).sort(),['You','six']);
 });
 
 test('a to-do ticked in a page does not put its last editor on the map', () => {
