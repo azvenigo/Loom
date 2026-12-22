@@ -23,6 +23,7 @@ prompt = sys.stdin.read()
 print("args", len(sys.argv), "prompt", prompt.splitlines()[0])
 print("notes" if "Notes for this machine" in prompt else "no notes")
 import os
+print("may push" if "git push" in sys.argv[sys.argv.index("--allowedTools") + 1] else "no push")
 print("oauth", os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))
 sys.exit(3)
 """
@@ -56,6 +57,38 @@ class ChooseHost(unittest.TestCase):
 
     def test_only_the_last_reply_counts(self):
         self.assertEqual(self.host("you: render it\n\nagent (gpubox): done\n\nyou: now merge"), "here")
+
+
+class PushApproval(unittest.TestCase):
+    ASK = "Fix it\n\nyou: go\n\nagent (here): Fixed, tests pass. Push Loom master?\n\nyou: "
+
+    def test_cpr_or_a_yes_to_the_question(self):
+        for text, want in ((self.ASK + "yes", "yes"), (self.ASK + "Ok, go", "yes"), (self.ASK + "CPR", "cpr"),
+                           ("Fixed.\n\nyou: cpr", "cpr"), ("Fixed.\n\nyou: cpr\n\nyou: and tell me", "cpr")):
+            self.assertEqual(jd.push_approval(text), want, text)
+
+    def test_anything_else_is_not_approval(self):
+        for text in (self.ASK + "no", self.ASK + "don\u2019t push yet", self.ASK + "rename it first",
+                     "Built, not pushed. Rename it?\n\nyou: yes", "Fixed.\n\nyou: yes", "Say cpr to push?", "", None,
+                     "Fixed.\n\nyou: don't cpr", self.ASK + "yes\n\nagent (here): Pushed.\n\nyou: yes",
+                     "Fixed.\n\nyou: cpr\n\nagent (here): Released.\n\nyou: thanks"):
+            self.assertIsNone(jd.push_approval(text), text)
+
+    def test_push_is_denied_unless_approved(self):
+        for push in (False, True):
+            cmd = jd.agentrun.command("claude", "mcp", push=push)
+            allowed, denied = (cmd[cmd.index(o) + 1] for o in ("--allowedTools", "--disallowedTools"))
+            self.assertEqual("git push" in allowed, push)
+            self.assertEqual("git push" in denied, not push)
+            self.assertIn("sudo", denied)
+
+    def test_the_approval_reaches_the_run(self):
+        args = types.SimpleNamespace(local_name="here")
+        for push in jd.PUSH_RULES:
+            with mock.patch.object(jd, "run_local", return_value=(0, "run")) as run:
+                jd.run_on(args, "here", 7, "", ["here"], push)
+            self.assertIn(jd.PUSH_RULES[push], run.call_args.args[2])
+            self.assertEqual(run.call_args.args[3], bool(push))
 
 
 class Tick(unittest.TestCase):
@@ -165,7 +198,7 @@ class Handoff(unittest.TestCase):
         args = types.SimpleNamespace(loom="x", local_name="here", runners={"lab": "http://lab"}, gpu_runner=None)
         hosts = []
 
-        def run_on(args, host, jid, extra, names):
+        def run_on(args, host, jid, extra, names, push):
             hosts.append(host)
             other = "lab" if host == "here" else "here"
             f.j["tags"] = f.j["tags"] + ["handoff:" + other]    # the agent always passes it on
@@ -241,6 +274,16 @@ class Runner(unittest.TestCase):
         self.assertIn("prompt do the thing", st["tail"])
         self.assertIn("notes", st["tail"].split("\n")[1])
         self.assertIn("oauth sk-oauth-test", st["tail"])   # the long-lived login, when there is one
+
+    def test_push_only_when_told(self):
+        for body, want in (({}, "no push"), ({"push": "yes"}, "no push"), ({"push": True}, "may push")):
+            name = jd.http_json("POST", f"{self.url}/run", self.token, dict(body, id=7, prompt="x"))["run"]
+            for _ in range(100):
+                st = jd.http_json("GET", f"{self.url}/run/{name}", self.token)
+                if st["state"] == "done":
+                    break
+                time.sleep(0.05)
+            self.assertIn(want, st["tail"])
 
     def test_needs_the_token_and_a_good_body(self):
         for token, body in (("wrong" * 10, {"id": 7, "prompt": "x"}), (self.token, {"id": "7", "prompt": "x"}),

@@ -5,7 +5,8 @@ machine for jotdispatch). Standard library only, so agentrunner.py needs nothing
 
 The agent gets the file and shell tools, and Loom over MCP (only Loom: --strict-mcp-config).
 Permission mode "auto" lets a classifier block risky actions instead of asking, since nobody is
-there to ask. DENIED holds whatever a reply says.
+there to ask. DENIED holds whatever a reply says; PUSH is denied too, unless the caller found that
+the user approved a push for this run (jotdispatch.push_approval).
 """
 
 import json
@@ -16,16 +17,19 @@ import sys
 import time
 
 ALLOWED = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "mcp__loom"]
-DENIED = ["Bash(git push:*)", "Bash(sudo:*)", "Bash(systemctl:*)", "mcp__loom__loom_delete"]
+DENIED = ["Bash(sudo:*)", "Bash(systemctl:*)", "mcp__loom__loom_delete"]
+PUSH = ["Bash(git push:*)", "Bash(git -C * push)", "Bash(git -C * push *)",
+        "PowerShell(git push:*)", "PowerShell(git -C * push)", "PowerShell(git -C * push *)"]
 TAIL_CHARS = 1500
 
 
-def command(claude, loom_mcp_url, model=None):
+def command(claude, loom_mcp_url, model=None, push=False):
     """The command line; the prompt goes in on stdin."""
     mcp = json.dumps({"mcpServers": {"loom": {"type": "http", "url": loom_mcp_url}}})
+    allowed, denied = (ALLOWED + PUSH, DENIED) if push else (ALLOWED, DENIED + PUSH)
     cmd = [claude, "-p", "--output-format", "text", "--permission-mode", "auto",
            "--mcp-config", mcp, "--strict-mcp-config",
-           "--allowedTools", ",".join(ALLOWED), "--disallowedTools", ",".join(DENIED)]
+           "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied)]
     if model:
         cmd += ["--model", model]
     return cmd

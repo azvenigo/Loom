@@ -2,6 +2,7 @@
 
 A small HTTP service, one agent at a time, bearer token on every call but /health:
   POST /run        {"id": <jot id>, "prompt": "..."}  -> 202 {"run": name} | 409 when busy
+                   "push": true lets this one run git push
   GET  /run/<name> -> {"state": "running"|"done", "exit": code or null (timed out), "tail": "..."}
   GET  /health     -> {"ok": true, "busy": bool}
 
@@ -50,7 +51,7 @@ class Runner:
             return None
         return dict(os.environ, CLAUDE_CODE_OAUTH_TOKEN=oauth) if oauth else None
 
-    def start(self, jot_id, prompt):
+    def start(self, jot_id, prompt, push=False):
         with self.lock:
             if self.busy:
                 return None
@@ -61,7 +62,7 @@ class Runner:
         if notes:
             prompt += "\n\nNotes for this machine:\n" + notes
         try:
-            cmd = agentrun.command(self.args.claude, self.args.loom_mcp, self.args.model)
+            cmd = agentrun.command(self.args.claude, self.args.loom_mcp, self.args.model, push)
             proc = agentrun.start(cmd, prompt, os.path.join(self.args.runs_dir, name), self.env())
         except OSError:
             with self.lock:
@@ -125,7 +126,7 @@ def make_handler(runner, token):
                     and isinstance(prompt, str) and prompt.strip()):
                 return self.reply(400, {"error": "bad body"})
             try:
-                name = runner.start(jot_id, prompt)
+                name = runner.start(jot_id, prompt, req.get("push") is True)
             except OSError as e:
                 return self.reply(500, {"error": f"could not start the agent: {e}"})
             return self.reply(202, {"run": name}) if name else self.reply(409, {"error": "busy"})

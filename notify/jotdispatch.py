@@ -41,7 +41,8 @@ loom_get it. What the user wrote ("you:") since the last agent message is the in
 if there is more than one; the text above that is the context (often a question an agent asked). This machine is {host}.{extra}
 
 - Do what the reply asks and nothing beyond it. If it is unclear or needs a decision, don't guess: ask.
-- Never push, deploy, delete, or send email or messages unless the reply explicitly asks for it.
+- Never deploy, delete, or send email or messages unless the reply explicitly asks for it.
+- {push}
 - Follow the user's Loom rules (loom_search tags=["preferences"] if they are not in your context).
 - To finish, loom_get jot {id} again and loom_update it (expect_updated from that read): add a
   blank line and then "agent ({host}): <message>" to the end of its text, and in its tags replace
@@ -56,6 +57,19 @@ if there is more than one; the text above that is the context (often a question 
 """
 
 
+PUSH_RULES = {
+    None: "git push is blocked for this run. If the work needs a push, commit it and finish by asking, "
+          "naming the repo and branch (\"Push Loom master?\"); a yes starts an agent that may.",
+    "yes": "The user agreed to the push the last agent message asked about: push that and nothing else.",
+    "cpr": "The user said cpr: commit, push and release (not a pull request) the work this jot is about, "
+           "and nothing else.",
+}
+AGENT_LINE = re.compile(r"^agent \([^)\n]*\):", re.M)
+PUSH_QUESTION = re.compile(r"\bpush\b[^.!?\n]*\?", re.I)
+YES_RE = re.compile(r"\s*(yes|y|yep|yeah|yup|ok|okay|sure|go|do it|approved?|please do|push)\b", re.I)
+NO_RE = re.compile(r"\b(no|not|don['\u2019]?t|never|wait|hold|without|nope)\b", re.I)
+
+
 def log(msg):
     print(msg, flush=True)
 
@@ -68,6 +82,19 @@ def get_jot(loom, jid):
 def last_reply(text):
     i = (text or "").rfind("you:")
     return text[i + 4:].strip() if i >= 0 else ""
+
+
+def push_approval(text):
+    """Whether this run may git push: "cpr" when the reply says so, "yes" when it agrees to an agent's
+    question about pushing, else None. Decided here, from the user's words, not by the agent. A reply
+    with a "no" or "don't" in it approves nothing: the agent then asks again."""
+    since = AGENT_LINE.split(text or "")[-1]
+    asked, *replies = re.split(r"^you:", since, flags=re.M)
+    if not replies or any(NO_RE.search(r) for r in replies):
+        return None
+    if any(re.search(r"\bcpr\b", r, re.I) for r in replies):
+        return "cpr"
+    return "yes" if PUSH_QUESTION.search(asked) and YES_RE.match(replies[-1]) else None
 
 
 def choose_host(jot, local, runners, gpu_runner=None):
@@ -150,13 +177,13 @@ def report(loom, jid, host, name, kind):
         pass
 
 
-def run_local(args, jid, prompt):
+def run_local(args, jid, prompt, push=False):
     if args.notes_file and os.path.exists(args.notes_file):
         with open(args.notes_file, encoding="utf-8") as f:
             prompt += "\n\nNotes for this machine:\n" + f.read().strip()
     name = agentrun.run_name(jid)
     run_dir = os.path.join(args.runs_dir, name)
-    proc = agentrun.start(agentrun.command(args.claude, args.loom_mcp, args.model), prompt, run_dir)
+    proc = agentrun.start(agentrun.command(args.claude, args.loom_mcp, args.model, push), prompt, run_dir)
     deadline = time.monotonic() + args.timeout
     report(args.loom, jid, args.local_name, name, "start")
     while (left := deadline - time.monotonic()) > 20:
@@ -171,13 +198,14 @@ def run_local(args, jid, prompt):
     return code, run_dir
 
 
-def run_remote(args, host, jid, prompt):
+def run_remote(args, host, jid, prompt, push=False):
     """Start on the runner and wait for it. Raises OSError if the runner can't be reached."""
     url = args.runners[host]
     deadline = time.time() + args.timeout + 120
     while True:
         try:
-            name = http_json("POST", f"{url}/run", args.runner_token, {"id": jid, "prompt": prompt})["run"]
+            name = http_json("POST", f"{url}/run", args.runner_token,
+                             {"id": jid, "prompt": prompt, "push": push})["run"]
             break
         except urllib.error.HTTPError as e:
             if e.code != 409 or time.time() > deadline:
@@ -212,10 +240,11 @@ def dispatch(args, jid, allow_loom_reply=False):
     if not took:
         return
     names = [args.local_name] + list(args.runners)
+    push = push_approval(jot.get("text", ""))
     extra, hops = "", 0
     while True:
-        log(f"jotdispatch: {jid} -> {host}")
-        code, where, host = run_on(args, host, jid, extra, names)
+        log(f"jotdispatch: {jid} -> {host}" + (f" (may push: {push})" if push else ""))
+        code, where, host = run_on(args, host, jid, extra, names, push)
         log(f"jotdispatch: {jid} finished on {host}, exit {code}, {where}")
         to = None
         if code == 0:
@@ -235,13 +264,14 @@ def dispatch(args, jid, allow_loom_reply=False):
     finalize(args.loom, jid, host, why)
 
 
-def run_on(args, host, jid, extra, names):
+def run_on(args, host, jid, extra, names, push=None):
     """One agent run on host, or here if its runner can't be reached: (exit, run, where it ran)."""
     machines = ", ".join(names)
     if host != args.local_name:
         try:
             code, where = run_remote(args, host, jid, PROMPT.format(
-                id=jid, host=host, extra=extra, working=WORKING, machines=machines, handoff=HANDOFF))
+                id=jid, host=host, extra=extra, working=WORKING, machines=machines, handoff=HANDOFF,
+                push=PUSH_RULES[push]), bool(push))
             return code, where, host
         except (OSError, ValueError, KeyError) as e:
             log(f"jotdispatch: runner {host} failed ({e}); running here")
@@ -249,7 +279,8 @@ def run_on(args, host, jid, extra, names):
                       f"Do what can be done from here; if nothing can, say so.")
             host = args.local_name
     code, where = run_local(args, jid, PROMPT.format(
-        id=jid, host=host, extra=extra, working=WORKING, machines=machines, handoff=HANDOFF))
+        id=jid, host=host, extra=extra, working=WORKING, machines=machines, handoff=HANDOFF,
+        push=PUSH_RULES[push]), bool(push))
     return code, where, host
 
 
