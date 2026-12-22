@@ -21,14 +21,15 @@ function agentDuration(ms){
 function agentAge(now,t){return now-t<1000?'now':agentDuration(now-t)+' ago';}
 function agentTime(t){return new Date(t).toTimeString().slice(0,8);}
 // A thread's latest "agent (host):" entry, which is what the phone shows of a message.
-function agentMessage(text){
+function agentEntry(text){
   const blocks=(text||'').split(/\n\s*\n/).map(b=>b.trim()).filter(Boolean);
   for(let i=blocks.length-1;i>=0;i--){
-    const m=blocks[i].match(/^agent \([^)\n]{1,40}\):\s*/);
-    if(m)return blocks[i].slice(m[0].length);
+    const m=blocks[i].match(/^agent \(([^)\n]{1,40})\):\s*/);
+    if(m)return {host:m[1],text:blocks[i].slice(m[0].length)};
   }
-  return '';
+  return null;
 }
+function agentMessage(text){return agentEntry(text)?.text||'';}
 // Agents end a message that asks nothing of the user with "Nothing needed." (jotdispatch's prompt).
 function agentFyi(message){return /nothing needed\.?\s*$/i.test(message||'');}
 // What an agent calls itself in a write or in its client's User-Agent, as one name per family.
@@ -451,6 +452,9 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
       }
       else if(k==='seen'&&stage==='yours')stage='read';
     }
+    // The feed only has what went to the phone. The jot also has what agents wrote to each other since.
+    const entry=agentEntry(j?.text);
+    if(entry?.text){said=entry.text;from=entry.host;}
     const fyi=agentFyi(said);
     if(j){
       // Current tags are the truth; the feed only says how the task got there.
@@ -1658,7 +1662,7 @@ function viewAgents(target,inboxOnly=false){
           // Tasks also need jots an agent holds or a reply waits on, and todos agents filed for others.
           // Only its tags say whether a jot whose message was read is finished, or still owed an answer.
           const [tr,replied,held,working,filed,seen,...sets]=await Promise.all([get('/triage/runs?limit=100'),get('/jots?brief=1&tag=agent:answer&limit=1024'),
-            get('/jots?brief=1&limit=200&tag=replied'),get('/jots?brief=1&limit=200&tag=agent%3Aworking'),
+            get('/jots?brief=1&limit=200&tag=replied'),get('/jots?limit=200&tag=agent%3Aworking'),
             get('/jots?brief=1&limit=200&tag=for%3Aagent&not_tag=status%3Adone'),
             get('/jots?brief=1&limit=200&tag=notify%3Aseen'),...['notify','tbd','status:needs-input']
             .map(tag=>get('/jots?limit=200&tag='+encodeURIComponent(tag)))]);

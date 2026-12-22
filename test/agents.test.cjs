@@ -209,6 +209,19 @@ test('a task shows who holds it, the hops it took, and why it is stuck', () => {
     assert.equal(m.threads[0].open,false);
 });
 
+test('a task shows the newest agent line in its jot, not an older phone message', () => {
+    const ev = [event(4000,'reply',{id:9,seq:1,summary:'push'}),
+        event(3900,'notify',{id:9,seq:2,agent:'claude',device:'gpu',summary:'Not pushed: agents here cannot push.'}),
+        event(20,'start',{id:9,task:'r1',device:'build'})];
+    const said = text => {
+        const th = agentModel(ev,now,60,[],new Map(),[],[{id:9,tags:['agent:working'],text}],[]).threads[0];
+        return [th.stage,th.from,th.said].join('|');
+    };
+    assert.equal(said('Pick one\n\nagent (gpu): Not pushed: agents here cannot push.\n\nagent (lab): passing to build: the branch is pushed.'),
+        'running|lab|passing to build: the branch is pushed.');
+    assert.equal(said(undefined),'running|gpu|Not pushed: agents here cannot push.');
+});
+
 test('each computer gets a shape from its inventory role, or else its name', () => {
     const kinds = agentKinds([
         '| Host | IP | Role |',
