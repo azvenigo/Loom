@@ -24,7 +24,12 @@ R"AGENTS(
 @keyframes a-up{from{opacity:0;transform:translateY(18px)}}
 
 /* The bar: only icons. */
-.ag .bar-a{margin:0 0 12px;gap:6px}
+.ag .bar-a{margin:0 0 12px;gap:6px;flex-wrap:wrap}
+.ag .ask-a{font-size:13px;font-weight:600;padding:8px 14px}
+.ag .gear-a{font-size:13px;padding:8px 14px}
+.ag .gear-a.bad-a,.ag .sub-a.bad-a{color:#ff8da0}
+.ag .bar-a .mode-a{margin-left:8px}
+.ag .info-a.need-a{cursor:pointer}
 .ag .mode-a{display:flex;align-items:center;gap:7px;font:500 11px var(--fixed);color:var(--mint);
   text-transform:uppercase;letter-spacing:.09em}
 .ag .mode-a.warn-a{color:var(--gold)}
@@ -100,6 +105,21 @@ R"AGENTS(
 .ag .jots-head-a{margin:9px 0 3px;font-size:11.5px;color:var(--muted)}
 .ag .jot-row-a{width:100%;padding:6px 8px;background:none;border-color:transparent;font-size:12.5px;color:#dbe4f7}
 .ag .jot-row-a svg{width:13px;height:13px;opacity:.6}
+
+/* A to-do for you, and how a computer is doing. */
+.ag .due-a+.due-a{border-top:1px solid #ffffff12}
+.ag .due-a .jot-row-a{font-size:13px;line-height:1.35}
+.ag .due-body-a{padding:2px 8px 12px}
+.ag .device-row-a{gap:6px}
+.ag .device-row-a input{flex:none;width:17px;height:17px;margin:0;accent-color:#7d5cff;cursor:pointer}
+.ag .health-a{margin:8px 0;display:grid;gap:5px}
+.ag .health-a .reason-a{margin:0}
+.ag .fact-a{display:grid;grid-template-columns:minmax(0,1fr) 84px auto;gap:10px;align-items:center;font-size:12.5px;color:#cfd8ec}
+.ag .bar-of-a{height:6px;border-radius:3px;background:linear-gradient(90deg,#7d5cff,#2fb8ff) 0/var(--p) 100% no-repeat,#ffffff1c}
+.ag .bar-of-a.full-a{background:linear-gradient(90deg,#ff5f9e,#ff6b81) 0/var(--p) 100% no-repeat,#ffffff1c}
+.ag .links-a{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px;font-size:12.5px}
+.ag .links-a a{color:#9fdcff}
+.ag .links-a a.down-a{color:#ff8da0}
 
 /* The sheet: details for whatever was tapped. */
 .ag .sheet-a{position:absolute;top:14px;right:14px;width:min(380px,calc(100% - 28px));max-height:calc(100% - 28px);

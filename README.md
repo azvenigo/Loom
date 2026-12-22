@@ -246,7 +246,9 @@ Open the **Aether** tab to see what your agents are doing, on a chart of space i
 at the centre. Each computer is a body in orbit around you, drawn by its role in the `home-inventory`
 jot or by its name: a server is a planet, network storage a planet with rings, a desktop computer a
 space station, a laptop a large ship, the router a gate, and a small or unknown device an asteroid. The
-small ship close to you is your phone, where messages reach you. The agents of a computer stand beneath
+small ship close to you is your phone, where messages reach you. **Devices** chooses which ones are drawn, and
+the browser remembers it. Network gear and unnamed addresses start hidden, since no agent runs there.
+Work on a hidden device is still in the project list. The agents of a computer stand beneath
 it, each with its own mark. An active agent glows in the color of the project it is working on, one that
 waits on you has an amber ring, and an idle one is dimmed.
 
@@ -275,11 +277,23 @@ whether it needs you. On a phone, tap instead. Click or tap a marker, a computer
 or the sun to open the details and reply. The **?** button shows the map key, a small card of symbols beside
 the map. Point at a symbol to see what it means. The clock icon shows the timeline and the event stream.
 
+To show how each computer is doing, add a line `Status feed: https://…` to the `home-inventory` jot. It
+names a page that Loom loads in a hidden frame, and that passes a status report on with
+`parent.postMessage(report, origin)`. Loom reads these fields, all of them optional: `generated` (Unix
+seconds), `interval_s`, `checks[]` (`host`, `name`, `ok`, `detail`, `link`), `storage[]` (`host`, `mount`,
+`size`, `used`), `backups[]` (`host`, `name`, `ok`, `detail`, `last`, `every_h`) and `hosts{}` (`at`,
+`uptime_s`, `cpu_temp`, `mem`, `volumes[]`, `smart[]`, `units[]`). A computer with a problem is marked on
+the map, and its details list the problems, free space and links to its services.
+
 Device labels come from reports, the server hostname, the `home-inventory` jot or exact address
 notes in the access list.
 
-**Waiting on you** collects triage questions, messages tagged `notify`, and questions that
-devices report. Tap the sun to see them. Each card shows the whole question. **Show background**
+**Waiting on you**, the button above the map, collects triage questions, messages tagged `notify`, and
+questions that devices report. "Needs you" anywhere on the map means one of these. **Got it, no reply**
+settles a message, and you can still reply to it later from its project. **Mark done** adds `status:done`.
+Below them are **your decisions**: open to-dos tagged `for:human`, which hold nothing up and are counted
+apart. Open one to see what it wants next, taken from its "Next:" line. A reply sent there starts an agent
+that does what you wrote. Each card shows the whole question. **Show background**
 opens the rest of the conversation and the linked jots inside the card, with any page they link to.
 You can reply from the Aether tab, from **Waiting** on Loom's phone page at `/m`, or from the jot
 itself in either place. A jot tagged `for:human` has a reply box too. Loom saves your reply to the

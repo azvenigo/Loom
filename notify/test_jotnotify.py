@@ -265,6 +265,9 @@ class Run(unittest.TestCase):
         self.assertEqual(sent(saved, "and c")["text"], "which?\n\nyou: b\n\nyou: and c")
         self.assertEqual(sent(["notify:seen"], "more")["tags"], ["notify:seen", "replied"])
         self.assertIsNone(sent(["notify:seen"]))                            # nothing to send
+        self.assertEqual(sent(["todo", "for:human"], "do b")["tags"], ["todo", "for:human", "notify:seen", "replied"])
+        self.assertIsNone(sent(["todo", "for:human"]))                      # no decision yet
+        self.assertIsNone(sent(["todo", "for:human", "status:done"], "hi"))
         self.assertIsNone(sent(["todo"], "hi"))                             # not a conversation
         self.assertIsNone(sent(["replied", "agent:working"], "hi"))         # an agent has it
 

@@ -10,11 +10,11 @@ const script = file => {
 };
 const names = 'agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,'+
     'agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,agentName,agentLetter,'+
-    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues';
+    'agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem';
 const {agentHosts,agentModel,saveAgentReply,dismissAgentMessage,agentKind,agentKinds,sendAgentReply,agentSky,agentMarks,
     agentStageColors,agentLegend,agentLegendStages,agentDescribe,agentLinks,agentJotLink,agentReplyPlan,agentReplyTarget,
     agentName,agentLetter,agentTopic,agentKnownTags,agentLook,agentTaskColors,agentTaskIcons,agentFleet,agentProject,agentFrame,agentAim,
-    agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues} =
+    agentRelated,agentTokenAt,agentForms,agentFormKey,agentShapes,agentHues,agentAsks,agentNextStep,agentHealth,agentFeedUrl,closeAgentItem} =
     vm.runInNewContext(script('AetherMap.h') + script('Agents.h') + '\n({'+names+'})',{URL,URLSearchParams});
 
 const now = 4_000_000;
@@ -259,7 +259,7 @@ test('a reply goes through Jot with its key, and is never quietly saved without 
     const none=()=>assert.fail("posted without a key");
     await assert.rejects(sendAgentReply(e,'go',request,null,none),e=>e.connect);
     assert.deepEqual(writes,[]);
-    assert.equal(await sendAgentReply({...e,kind:'note'},'go',request,null,none),'saved');
+    assert.equal(await sendAgentReply({...e,kind:'ask'},'go',request,null,none),'saved');
     assert.deepEqual(writes,['/jots/10?expect_updated=11']);
 });
 
@@ -343,10 +343,11 @@ test('a linked todo that someone has worked on is passed on, not stuck', () => {
     const ev = [event(9000,'notify',{id:13,seq:1,summary:'Can agents reach me?'}),event(8000,'reply',{id:13,seq:2,summary:'build it'})];
     const filed = (now-7990*1000)*1000;
     const todo = {id:filed,tags:['todo','for:agent'],summary:'Build the dispatcher',links:[13]};
-    let th = agentModel(ev,now,60,[],new Map(),[],[],[todo]).threads.find(t=>t.id===13);
+    const jots = [{id:13,tags:['notify:seen']}];
+    let th = agentModel(ev,now,60,[],new Map(),[],jots,[todo]).threads.find(t=>t.id===13);
     assert.equal(th.stage,'passed');
     assert.match(th.stuck,/Nothing picks those up/);
-    th = agentModel(ev,now,60,[],new Map(),[],[],[{...todo,updated:filed+3600e6}]).threads.find(t=>t.id===13);
+    th = agentModel(ev,now,60,[],new Map(),[],jots,[{...todo,updated:filed+3600e6}]).threads.find(t=>t.id===13);
     assert.equal(th.stage,'passed');
     assert.equal(th.stuck,'');
 });
@@ -511,14 +512,66 @@ test('the project list has one row per project, the ones that need you first', (
     assert.ok(rows.every(r=>r.look.color&&r.lines.every(l=>l.color)));
 });
 
-test('a finished jot whose message was read waits for nobody', () => {
+test('a message you have read waits for nobody', () => {
     const ev = [event(900,'notify',{id:9,seq:1,agent:'claude',device:'build',summary:'Replied as requested'})];
     const stage = (tags,later=0) => agentModel(ev,now+later,60,[],new Map(),[],[{id:9,tags,summary:'Set up'}],[]).threads[0].stage;
-    assert.equal(stage(['notify:seen','todo']),'read');
+    assert.equal(stage(['notify:seen','todo']),'done');
     assert.equal(stage(['notify:seen','todo','status:done']),'done');
-    // Nor does one left unanswered for a day, unless a person owes it something.
-    assert.equal(stage(['notify:seen'],90000000),'done');
-    assert.equal(stage(['notify:seen','for:human'],90000000),'read');
+    assert.equal(stage(['notify:seen','for:human']),'done');
+});
+
+test('whatever says it needs you can be answered', () => {
+    const known = tags('app','site');
+    const ev = [event(900,'notify',{id:9,seq:1,agent:'claude',device:'build',summary:'Try it',topic:'app'}),
+        event(800,'notify',{id:10,seq:2,agent:'claude',device:'build',summary:'Which one?',topic:'site'})];
+    const jots = [{id:9,tags:['notify:seen','app'],text:'claude: Try it'},{id:10,tags:['notify','site'],text:'claude: Which one?'}];
+    for(const loaded of [jots,[jots[1]],[]]){
+        const pending = loaded.filter(j=>j.tags.includes('notify'));
+        const model = agentModel(ev,now,60,pending,new Map(),[],loaded,[],known);
+        for(const p of model.tasks)assert.equal(p.stage==='yours',agentAsks(p,model.inbox).length>0,p.name+' with '+loaded.length+' jots');
+    }
+});
+
+test('to-dos left for you are apart from what waits, and can be closed', async () => {
+    const owed = [{id:1,tags:['todo','for:human','app'],summary:'Pick a name'},{id:2,tags:['for:human'],summary:'Notes'},
+        {id:3,tags:['todo','for:human','notify'],summary:'Asked'},{id:4,tags:['todo','for:human','agent:working'],summary:'Held'}];
+    const model = agentModel([],now,60,[owed[2]],new Map(),[],[],[],tags('app'),owed);
+    assert.deepEqual(plain(model.decisions.map(d=>[d.id,d.tag])),[[1,'app']]);
+    assert.deepEqual(plain(model.inbox.map(e=>e.id)),[3]);
+    assert.match(agentDescribe({kind:'you'},now,model.inbox,model.decisions).state,/1 decision when you have time/);
+    const sent = [], request = async (url,o) => sent.push([url,JSON.parse(o.body).tags]);
+    await closeAgentItem({id:1,jot:owed[0]},request);
+    await closeAgentItem({id:3,jot:{id:3,updated:8,tags:['todo','notify']}},request);
+    assert.deepEqual(sent,[['/jots/1?expect_updated=1',['todo','for:human','app','status:done']],
+        ['/jots/3?expect_updated=8',['todo','notify:seen','status:done']]]);
+});
+
+test('a to-do says what it wants next', () => {
+    assert.equal(agentNextStep('History here.\n\nNext: try the build, then say push.\n- more'),'try the build, then say push.');
+    assert.equal(agentNextStep('Intro\n\n## Open questions\n1. Which?\n2. When?\n\n## Log\nold'),'1. Which?\n2. When?');
+    assert.equal(agentNextStep('Rename the icons.\nAll of them.\n\nDetails'),'Rename the icons.\nAll of them.');
+    assert.equal(agentNextStep('Next week it ships.'),'Next week it ships.');
+    assert.equal(agentNextStep(''),'');
+    assert.ok(agentNextStep('x'.repeat(2000)).length<=420);
+});
+
+test('network gear is drawn only when asked for, and problems show on what is', () => {
+    const kinds = new Map([['gate','router'],['store','nas'],['build','server']]), names = ['gate','store','build'];
+    const feed = {generated:now/1000,interval_s:600,checks:[{host:'nas',name:'Files',ok:false,detail:'timeout'},{host:'build',name:'Site',ok:true,link:'https://a.example'}],
+        storage:[{host:'build',mount:'/',size:1e12,used:.95e12}],backups:[{host:'build',name:'Nightly',ok:true,last:now/1000-10*86400,every_h:24}],hosts:{build:{at:now/1000,uptime_s:7200}}};
+    const health = agentHealth(feed,names,kinds,now);
+    assert.deepEqual(plain(health.get('store').problems),['Files is down (timeout)']);
+    assert.deepEqual(plain(health.get('build').problems),['/ is 95% full','Nightly is overdue']);
+    const sky = show => agentSky(agentModel([],now,60,[]),now,{width:900,kinds,names,health,show});
+    const drawn = show => plain(sky(show).bodies.map(b=>b.key)).filter(k=>names.includes(k)).sort();
+    assert.deepEqual(drawn({}),['build','store']);
+    assert.deepEqual(drawn({gate:true,store:false}),['build','gate']);
+    assert.equal(sky({}).all.length,3);
+    assert.notEqual(sky({}).sig,agentSky(agentModel([],now,60,[]),now,{width:900,kinds,names}).sig);
+    assert.ok(agentHealth({...feed,generated:1},names,kinds,now).stale>0);
+    assert.equal(agentHealth(null,names,kinds,now).size,0);
+    assert.equal(agentFeedUrl('a\n- **Status feed:** https://x.example/feed.html\nb'),'https://x.example/feed.html');
+    assert.equal(agentFeedUrl('nothing'),'');
 });
 
 test('any number of computers stays inside the map from every side', () => {

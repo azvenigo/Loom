@@ -7,7 +7,7 @@ const agentPhoneKey='jot mobile',agentTurn=Math.PI*2;
 
 // THE SCENE: every body, project and route with its place in space, and nothing about the screen.
 // You are the sun, at the origin. x and z span the plane the orbits lie in, y is up.
-function agentSky(model,now,{width,kinds=new Map(),order=new Map(),names=[],was=null}){
+function agentSky(model,now,{width,kinds=new Map(),order=new Map(),names=[],was=null,health=new Map(),show={}}){
   const day=86400000,phone=width<560,W=width,grow=phone?1.55:1;
   const H=phone?Math.round(Math.max(W*1.5,560)):Math.round(Math.min(Math.max(W*.62,560),820));
   const bodies=new Map(),hits=[];
@@ -36,7 +36,13 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),names=[],was=
   // A body keeps its orbit for as long as the page is open: a newcomer takes the next one. Each is a
   // golden angle on from the last, so any number of them spreads round the sun.
   const named=b=>names.includes(b.name),fresh=b=>now-b.t<day;
-  const list=[mobile,...[...bodies.values()].filter(b=>b!==mobile).sort((a,b)=>fresh(b)-fresh(a)||named(b)-named(a)||b.t-a.t).slice(0,phone?8:11).sort((a,b)=>named(b)-named(a))];
+  // Network gear and unnamed addresses run no agents, so they are drawn only when one was there today,
+  // or when you ask for them. Your own choice always wins.
+  for(const b of bodies.values()){
+    b.problems=health.get(b.key)?.problems||[];
+    b.drawn=b===mobile||(show[b.key]??(!['gate','rock'].includes(b.form)||b.agents.some(g=>now-g.t<day)));
+  }
+  const list=[mobile,...[...bodies.values()].filter(b=>b!==mobile&&b.drawn).sort((a,b)=>fresh(b)-fresh(a)||named(b)-named(a)||b.t-a.t).slice(0,phone?8:11).sort((a,b)=>named(b)-named(a))];
   for(const b of list)if(b!==mobile&&!order.has(b.key))order.set(b.key,order.size);
   for(const b of list){
     const i=order.get(b.key)||0,far=b===mobile?112:b.form==='gate'?385:b.form==='rock'?350:[270,205,335][i%3];
@@ -89,7 +95,7 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),names=[],was=
       return l;
     };
     for(const p of parts){
-      const waits=['yours','read'].includes(p.stage),stuck=!!agentStuck(p),running=p.stage==='running';
+      const waits=p.stage==='yours',stuck=!!agentStuck(p),running=p.stage==='running';
       const way=waits?leg(p.from,'You',p):p.stage==='queued'?leg('You',p.to,p):p.stage==='handoff'?leg(p.from,p.place,p):
         running?leg(trail.filter(h=>h.who!==p.place).at(-1)?.who||'You',p.place,p):null;
       const home=point(p.place,p),flying=!!way&&['queued','handoff'].includes(p.stage);
@@ -112,9 +118,9 @@ function agentSky(model,now,{width,kinds=new Map(),order=new Map(),names=[],was=
     const ring=b.tasks.filter(t=>t.running===run);
     ring.forEach((t,n)=>Object.assign(t,{n,m:ring.length,ring:b.r+(run?17:30)*grow}));
   }
-  const sig=JSON.stringify([W,list.map(s=>[s.key,s.kind,s.wait,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.color])]),
+  const sig=JSON.stringify([W,list.map(s=>[s.key,s.kind,s.wait,s.problems,s.shown.map(g=>[g.key,g.live,g.warm,g.waits.length,g.doing.summary,g.color])]),
     tokens.map(({p,stuck})=>[p.key,p.stage,p.from,p.to,p.name,p.title,p.look.color,stuck]),legs.map(l=>[l.family,l.a.key,l.b.key,l.past]),model.inbox.map(e=>[e.id,e.fyi])]);
-  return {W,H,phone,grow,sun,bodies:list,legs,tokens,hits,sig,places};
+  return {W,H,phone,grow,sun,bodies:list,all:[...bodies.values()].filter(b=>b!==mobile),legs,tokens,hits,sig,places};
 }
 // Where a project's marker is at a moment: circling where it is worked on, parked where it is quiet or
 // waits, or on its way.
@@ -440,6 +446,7 @@ function agentPainter(canvas,layer){
   // What a body's label says: its name, then the projects there and how each is doing.
   function words(b){
     const out=[[b.you?'You':b.name,'#f4f7ff','600 14.5px Geist,system-ui,sans-serif',18]],small='500 12px Geist,system-ui,sans-serif';
+    if(b.problems?.length)out.push([b.problems.length+(b.problems.length===1?' problem':' problems'),'#ff8da0',small,15]);
     const show=b.tasks.filter(t=>t.p.stage!=='done'||t.family===family),quiet=b.tasks.filter(t=>!show.includes(t));
     const state=t=>t.stuck?'stuck, needs you':t.waits?'needs your answer':t.running?'running':agentStages[t.p.stage].toLowerCase();
     for(const t of show.slice(0,3))out.push([t.p.name+' · '+state(t),t.p.look.color,small,15]);

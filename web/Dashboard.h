@@ -2084,7 +2084,8 @@ R"HTML(
     <h3>Tabs</h3>
     <p><b>Aether</b> - a 3D map of your computers and agents, with a colored marker for each project and the routes it takes between them.
        Drag to turn it. Point at a project in the list to turn the map to its stops; point at a marker to see its state and open its jots; click it to reply. The <b>?</b> button shows the map key; point at a symbol in it to see what it means.
-       Click the sun to answer what is waiting on you. Sample data sends nothing.</p>
+       <b>Waiting on you</b> lists what needs an answer, then the TODOs tagged <code>for:human</code>; answer or close each one there.
+       <b>Devices</b> chooses which computers are drawn and shows how each one is doing. Sample data sends nothing.</p>
     <p><b>Dashboard</b> - the TODOs &amp; Reminders panel, recent activity, tag distribution,
        and drift warnings, all at a glance.<br>
        <b>Search</b> - find anything by text or tag; toggle card/list view; open a result to

@@ -333,11 +333,13 @@ def add_reply(loom_url, tid, reply, revision=None):
 
 def send_reply(loom_url, tid, reply=""):
     """Hand a conversation to an agent when its message is no longer waiting: the user's reply was only
-    saved in Loom (reply:loom), or was never picked up, or comes after the message was read. With no
-    text there must be a reply already. A jot an agent holds, or one that is no conversation, is left alone."""
+    saved in Loom (reply:loom), or was never picked up, or comes after the message was read. Text also
+    starts one on a jot left for the user (for:human), as their decision on it. With no text there must be
+    a reply already. A jot an agent holds, or one that is none of these, is left alone."""
     def change(j):
         tags = j.get("tags") or []
-        if WORKING_TAG in tags or not (REPLY_TAG in tags or (reply and (NOTE_TAG in tags or NOTE_SEEN in tags))):
+        yours = NOTE_TAG in tags or NOTE_SEEN in tags or ("for:human" in tags and "status:done" not in tags)
+        if WORKING_TAG in tags or not (REPLY_TAG in tags or (reply and yours)):
             return None
         body = {"tags": [t for t in seen_tags(tags) if t not in (REPLY_TAG, "reply:loom")] + [REPLY_TAG],
                 "editor": "user"}

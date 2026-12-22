@@ -169,7 +169,7 @@ function agentTagName(tag,titles){
 }
 // One marker per project and place: a project that waits on you while an agent works on it elsewhere
 // has two. from and to are the ends of its route.
-const agentStageOrder=['saved','stalled','failed','queued','running','handoff','yours','read','passed','done'];
+const agentStageOrder=['saved','stalled','failed','queued','running','handoff','yours','passed','done'];
 function agentTasks(threads,inbox,work,moves,now){
   const groups=new Map(),day=86400000,rank=s=>agentStageOrder.indexOf(s);
   const add=(tag,id,place,stage,t,title,way={})=>{
@@ -218,7 +218,7 @@ function agentTasks(threads,inbox,work,moves,now){
 
 // Process the whole retained window before applying the display range. A task can start
 // before the left edge, and a reply can land after a long wait.
-function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJots=[],todos=[],known=new Map()){
+function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJots=[],todos=[],known=new Map(),owed=[]){
   const replies=new Map(answers.map(j=>[j.name,j]));
   const answered=[];
   for(const q of raw){
@@ -242,7 +242,7 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
   phone.key=agentKey(phone);
   // Which project each jot belongs to, and the latest work on each project from each computer.
   const topicOf=new Map(),work=new Map(),focus=new Map(),visits=new Map();
-  for(const j of [...todos,...threadJots,...pending])topicOf.set(j.id,agentTopic(j,known));
+  for(const j of [...todos,...owed,...threadJots,...pending])topicOf.set(j.id,agentTopic(j,known));
   const tagOf=e=>{
     let tag=e.id&&topicOf.get(e.id);
     if(!tag)tag=agentTopic({name:e.project,summary:e.id&&e.seq?e.summary:'',topic:e.topic},known)||(e.task&&e.project||'').toLowerCase();
@@ -380,6 +380,12 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
   for(const e of inbox)e.tag=tagOf(e);
   inbox.unshift(...threads.filter(th=>th.stuck&&!inbox.some(e=>e.id===th.id)).map(th=>
     ({kind:'stuck',id:th.id,t:th.t,agent:'Loom',device:th.holder||'',thread:th,summary:th.stuck,taskLabel:th.title})));
+  // To-dos left for you. Nothing is held up by them, so they are counted apart from what waits. One in
+  // a conversation shows there instead.
+  const busy=['notify','replied','agent:working','tbd','status:needs-input','status:done'],low=j=>j.tags.includes('priority:low');
+  const decisions=owed.filter(j=>j.tags.includes('todo')&&!j.tags.some(t=>busy.includes(t))&&!inbox.some(e=>e.id===j.id))
+    .sort((a,b)=>low(a)-low(b)||(b.updated||b.id)-(a.updated||a.id))
+    .map(j=>({id:j.id,jot:j,revision:j.updated||j.id,tag:topicOf.get(j.id)||'',t:(j.updated||j.id)/1000}));
   const moves=[...transfers.values()].map(e=>({tag:tagOf(e),device:e.device,from:e.from,t:e.t,summary:e.summary}));
   const board=agentTasks(threads,inbox,[...work.values()],moves,now);
   const titles=[...pending,...threadJots,...todos,...work.values()].map(j=>j.summary).concat(board.map(p=>p.title)),looks=new Map();
@@ -409,16 +415,16 @@ function agentModel(raw,now,minutes,pending,hosts=new Map(),answers=[],threadJot
     d.members.push(n);
     n.color=d.color;
   }
-  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,since,threads,tasks:board,look,focus,visits,fleet:[...fleet.values()]};
+  return {list,nodes,devices:[...devices.values()],rows:rows.reverse(),bands,inbox,decisions,since,threads,tasks:board,look,focus,visits,fleet:[...fleet.values()]};
 }
 
 // One entry per conversation jot: who holds it now, the hops it took, and whether it is stuck.
 // The feed gives the history (replies, runs, messages); the jot's current tags win over it, and
 // an open todo that links back to the jot is work passed on to some other agent.
-const agentStages={running:'Running',queued:'Queued',handoff:'Handed off',yours:'Your turn',read:'Your turn',
+const agentStages={running:'Running',queued:'Queued',handoff:'Handed off',yours:'Your turn',
   passed:'Passed on',saved:'Not sent',stalled:'Stalled',failed:'Failed',done:'Done'};
 const agentStageHelp={running:'An agent is working on it now',queued:'Your reply is waiting for an agent to start',
-  handoff:'Moving to an agent on another computer',yours:'An agent is waiting for your answer',read:'You read it and have not replied',
+  handoff:'Moving to an agent on another computer',yours:'An agent is waiting for your answer',
   passed:'Left as a todo for another agent',saved:'Your reply is in Loom, but no agent was started',
   stalled:'The agent stopped reporting',failed:'The agent reported an error',done:'Nothing left to do'};
 const agentReplyExpires=6*3600000;   // the dispatcher ignores a reply older than this
@@ -456,7 +462,8 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
         if(!ran&&e.device&&e.device!=='Unknown device')hop(e.device,e.t);
         said=e.summary||said;from=e.device;stage=agentFyi(said)?'done':'yours';holder='You';hop('You',e.t);ran=false;
       }
-      else if(k==='seen'&&stage==='yours')stage='read';
+      // "Got it" settles a message. You can still reply, but nothing waits for it.
+      else if(k==='seen'&&stage==='yours')stage='done';
     }
     // The feed only has what went to the phone. The jot also has what agents wrote to each other since.
     const entry=agentEntry(j?.text);
@@ -467,24 +474,22 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
       if(tags.includes('agent:working'))stage=now-pulse<180000?'running':'stalled';
       else if(tags.includes('replied'))stage=tags.includes('reply:loom')?'saved':'queued';
       else if(tags.includes('notify'))stage=fyi?'done':'yours';
-      else if(tags.includes('notify:seen'))stage=fyi||tags.includes('status:done')?'done':'read';
+      else if(tags.includes('notify:seen')||tags.includes('status:done'))stage='done';
     }else{
       // Loom loads every jot a reply waits on or a message is out for. One it did not load has
       // neither any more: its reply was taken or dismissed, so an old reply event proves nothing.
-      if(stage==='queued'||stage==='saved')stage='done';
-      else if(stage==='yours')stage='read';
+      if(['queued','saved','yours'].includes(stage))stage='done';
     }
-    // Read a day ago and not answered is settled, unless the jot says a person still owes it something.
-    if(stage==='read'&&now-t>86400000&&!tags.includes('for:human'))stage='done';
     if(stage==='running'&&now-pulse>180000)stage='stalled';
     const child=todos.filter(c=>(c.links||[]).includes(id)&&(c.tags||[]).includes('todo')&&!c.tags.includes('status:done')&&c.id/1000>=replyAt)
       .sort((a,b)=>b.id-a.id)[0];
-    if(child&&['yours','read','done'].includes(stage)){stage='passed';holder='todo';hop('Todo',child.id/1000);t=Math.max(t,child.id/1000);}
+    if(child&&!tags.includes('status:done')&&['yours','done'].includes(stage)){stage='passed';holder='todo';hop('Todo',child.id/1000);t=Math.max(t,child.id/1000);}
     if(!stage)continue;
     const age=now-t;
     // A todo someone has since edited is being worked on: passed on, not stuck.
     const worked=!!child&&(child.updated||child.id)-child.id>60e6;
-    const stuck=stage==='saved'?'Your reply is saved, but it was not sent to an agent.':
+    // Only a jot can be answered, so without one there is nothing to ask of you.
+    const stuck=!j?'':stage==='saved'?'Your reply is saved, but it was not sent to an agent.':
       stage==='queued'&&age>agentReplyExpires?'Never picked up. The dispatcher skips replies older than 6 hours; send it again.':
       stage==='queued'&&age>600000?'Waiting '+agentDuration(age)+' for the dispatcher. It may be at its hourly cap or not running.':
       stage==='stalled'?'The run on '+holder+' stopped reporting.':
@@ -493,7 +498,7 @@ function agentThreads(events,jots=[],todos=[],now=Date.now()){
     threads.push({id,jot:j||null,stage,holder,asked,said,from,t,trail,fyi,stuck,child:child||null,
       title:j?.summary||j?.name||title||asked||'Jot '+id,open:stage!=='done'});
   }
-  const order=['saved','stalled','failed','queued','passed','running','handoff','yours','read','done'];
+  const order=['saved','stalled','failed','queued','passed','running','handoff','yours','done'];
   return threads.sort((a,b)=>!!b.stuck-!!a.stuck||order.indexOf(a.stage)-order.indexOf(b.stage)||b.t-a.t);
 }
 
@@ -544,7 +549,9 @@ function agentPreview(base,now,names=['studio','workstation','server']){
   add(3,-2380,'notify','Icon cropped. The app builds on another machine, so I left a todo there.',{id:5,seq:6});
   const threadJots=[{id:5,tags:['notify:seen'],summary:'App icon'}];
   const todos=[{id:(base-2378000)*1000,tags:['todo','for:agent'],summary:'Install the new app icon',links:[5]}];
-  return {raw,pending,threadJots,todos};
+  const owed=[{id:(base-90000000)*1000,tags:['todo','for:human','atlas'],summary:'Choose a name for the film',
+    text:'Three names are on the shortlist.\n\nNext: pick one, then an agent renders the titles.'}];
+  return {raw,pending,threadJots,todos,owed};
 }
 
 const agentIcons={
@@ -612,7 +619,7 @@ const agentRoles={spark:'Claude, an AI agent',code:'Codex, GPT or Copilot, an AI
 function agentRole(agent){
   return /^unnamed/i.test(agent)?'Something that reads Loom without saying who it is':agentRoles[agentMark(agent)];
 }
-const agentStageColors={running:'#58f2c8',queued:'#6adfff',handoff:'#b99bff',yours:'#ffc575',read:'#ffc575',
+const agentStageColors={running:'#58f2c8',queued:'#6adfff',handoff:'#b99bff',yours:'#ffc575',
   passed:'#b99bff',saved:'#ff6b81',stalled:'#ff6b81',failed:'#ff6b81',done:'#7d8aa6'};
 
 function agentState(g,now){
@@ -624,12 +631,13 @@ function agentState(g,now){
 const agentTitle=e=>e.jot?.summary||e.jot?.name||e.taskLabel||e.summary||e.task||'';
 const agentStuck=p=>p.threads.find(th=>th.stuck)?.stuck||'';
 // Anything on the map in plain words: what it is, how it is doing, and whether it needs the user.
-function agentDescribe(h,now,inbox=[]){
+function agentDescribe(h,now,inbox=[],decisions=[]){
   const {kind,item}=h,idle='Nothing needed from you',count=(n,one,many)=>n+' '+(n===1?one:many);
+  if(kind==='devices')return {name:'Devices',what:'Choose what the map draws, and see how each one is doing.',state:'',act:''};
   if(kind==='you'){
-    const need=inbox.filter(e=>!e.fyi).length,fyi=inbox.length-need;
+    const later=decisions.length?count(decisions.length,'decision','decisions')+' when you have time':'',need=inbox.filter(e=>!e.fyi).length,fyi=inbox.length-need;
     return {name:'You',what:'The sun of this map. What agents ask or tell you collects here.',
-      state:[need?count(need,'thing is','things are')+' waiting on you':'',fyi?count(fyi,'message','messages')+' to read, no answer needed':''].filter(Boolean).join(' · ')||'Nothing new',
+      state:[need?count(need,'thing is','things are')+' waiting on you':'',fyi?count(fyi,'message','messages')+' to read, no answer needed':'',later].filter(Boolean).join(' · ')||'Nothing new',
       act:need?'Needs you: open it to answer':idle,need:!!need};
   }
   if(kind==='station'&&item.phone){
@@ -638,10 +646,10 @@ function agentDescribe(h,now,inbox=[]){
       state:n?count(n,'message waits','messages wait')+' for you':'Nothing waiting',act:n?'Needs you: open it to answer':idle,need:!!n};
   }
   if(kind==='station'){
-    const live=item.agents.filter(g=>g.live).map(g=>agentName(g.agent)),waits=item.agents.filter(g=>g.waits.length).map(g=>agentName(g.agent));
+    const bad=item.problems||[],live=item.agents.filter(g=>g.live).map(g=>agentName(g.agent)),waits=item.agents.filter(g=>g.waits.length).map(g=>agentName(g.agent));
     return {name:item.name,what:(agentKindNames[item.kind]||agentKindNames.desktop)+' · '+count(item.agents.length,'agent','agents'),
       state:live.length?live.join(', ')+(live.length>1?' are':' is')+' active here':item.t?'Quiet. Last activity '+agentAge(now,item.t):'Quiet',
-      act:waits.length?'Needs you: '+waits.join(', ')+(waits.length>1?' are':' is')+' waiting for your answer':idle,need:!!waits.length};
+      act:!waits.length&&bad.length?count(bad.length,'problem','problems')+': '+bad[0]:waits.length?'Needs you: '+waits.join(', ')+(waits.length>1?' are':' is')+' waiting for your answer':idle,need:!!waits.length};
   }
   if(kind==='agent'){
     const [,text]=agentState(item,now),doing=item.doing?.summary||agentVerbs[item.doing?.kind]||'';
@@ -650,17 +658,17 @@ function agentDescribe(h,now,inbox=[]){
     if(item.waits.length)return {...base,state:'Asked about: '+agentTitle(item.waits[0])+(item.waits.length>1?' and '+(item.waits.length-1)+' more':'')};
     return {...base,state:text+(doing?' · '+doing:'')};
   }
-  const {stage,place,from,to,work,threads}=item,stuck=agentStuck(item),waits=['yours','read'].includes(stage);
+  const {stage,place,from,to,work,threads}=item,stuck=agentStuck(item),waits=stage==='yours';
   const where=stage==='queued'?(to?' for '+to:''):['handoff','passed'].includes(stage)?(place==='You'?'':' to '+place):waits?(from?' · asked from '+from:''):place==='You'?'':' on '+place;
-  const talks=threads.length+item.asks.length,said=waits&&threads.find(th=>['yours','read'].includes(th.stage))?.said||item.title;
+  const talks=threads.length+item.asks.length,said=waits&&threads.find(th=>th.stage==='yours')?.said||item.title;
   return {name:item.name,what:(item.tag?'Project':'Task')+(talks?' · '+count(talks,'conversation','conversations'):' · seen from what agents write in Loom'),
     state:(stage==='running'&&!threads.length?agentName(work.agent)+' is working'+where:agentStages[stage]+where)+(said&&said!==item.name?' · '+said:'')+' · '+agentAge(now,item.t),
-    act:stuck?'Needs you: '+stuck:waits?'Needs you: open it to reply':idle,need:!!stuck||waits};
+    act:stuck?'Needs you: '+stuck:waits?'Needs you: open it to answer':idle,need:!!stuck||waits};
 }
 // The map key. Every body, mark and stage drawn on the map has an entry here. Only the symbol
 // shows until it is pointed at, so each text has to make sense alone.
 const agentLegendStages=[[['running'],'Circling a computer: an agent there is working on the project'],[['queued'],'On its way to an agent, waiting for it to start'],
-  [['handoff','passed'],'Passed to another agent'],[['yours','read'],'Beside your phone, or you: the project waits for your answer'],
+  [['handoff','passed'],'Passed to another agent'],[['yours'],'Beside your phone, or you: the project waits for your answer'],
   [['saved','stalled','failed'],'A stuck project: it needs you'],[['done'],'Parked: a quiet project, where it was last worked on']];
 const agentFormKey={
   planet:['<circle cx="12" cy="12" r="8.5" fill="#1277dc" stroke="none"/><path d="M5 8c4-2 6 2 9 1s4-3 5-1M4 14c4 0 5 3 9 2s5-2 7-1" stroke="#2fe0c8"/>','A planet: a server. Its towns light up while an agent is active there'],
@@ -751,7 +759,23 @@ async function sendAgentReply(e,text,request,jot=agentJotKey(),post=fetch){
   return 'sent';
 }
 // Whether a reply to this is meant to start an agent.
-function agentStarts(e){return !!e.jot&&['notify','unsent','again'].includes(e.kind);}
+function agentStarts(e){return !!e.jot&&['notify','unsent','again','note'].includes(e.kind);}
+// Everything on a project that needs you. Its marker, its row and its details all go by this.
+const agentAsks=(p,inbox)=>inbox.filter(e=>p.threads.some(th=>th.id===e.id)||p.asks.some(a=>a.id?a.id===e.id:a.key===e.key&&a.task===e.task));
+// What a to-do wants next, from its own words: a "Next:" or "Open:" line, else how it begins.
+function agentNextStep(text=''){
+  const lines=text.trim().split('\n'),lead=/^[\s#>*-]*(?:next(?: steps?)?|open(?: questions?)?|to decide|decide|decision|question|waiting (?:on|for)[^:]{0,30}|needs? [^:]{0,30})\**\s*(?::\**\s*(.*)|$)/i;
+  const cut=t=>t.length>420?t.slice(0,419).trimEnd()+'…':t;
+  for(let i=0;i<lines.length;i++){
+    const m=lines[i].match(lead);
+    if(!m||!m[1]&&!/^\s*(#|\*\*)|:\**\s*$/.test(lines[i]))continue;
+    const rest=[];
+    if(m[1])rest.push(m[1]);
+    else for(let k=i+1;k<lines.length&&!/^\s*#/.test(lines[k])&&(lines[k].trim()||!rest.length);k++)if(lines[k].trim())rest.push(lines[k]);
+    if(rest.length)return cut(rest.join('\n'));
+  }
+  return cut(text.trim().split(/\n\s*\n/)[0]);
+}
 
 // The address Jot is opened with, or its link to Loom, holds the same key.
 function agentJotLink(text){
@@ -763,10 +787,10 @@ function agentJotLink(text){
 }
 // What sending will do, said before it is sent.
 function agentReplyPlan(e,jot){
+  if(e.kind==='note'&&jot)return {text:'Sending starts an agent that does what you write, usually within a minute.'};
   if(agentStarts(e))return !jot?{text:'To start an agent from this browser, connect it to Jot once.',connect:true}:
     {text:e.kind==='unsent'?'Your saved reply goes to an agent, usually within a minute.':'Sending starts an agent on this, usually within a minute.'};
   if(e.kind==='ask')return {text:'Your answer is saved on the jot. Loom’s triage reads it on its next run.'};
-  if(e.kind==='note')return {text:'Your reply is added to this jot. No agent starts; the next one to open the jot will see it.'};
   return {text:'Your answer is saved in Loom, where '+agentName(e.agent)+' looks for it.'};
 }
 function agentSentNote(e,how){
@@ -790,7 +814,7 @@ function agentReplyForm(e,{request,field='',button='go-a',preview=false,ready=()
   const box=el('div','answer-a'),form=el('form','reply-a'),input=el('textarea',field),send=el('button',button,unsent?'Send to an agent':'Send');
   const plan=el('div','plan-a');
   input.rows=unsent?1:2;input.maxLength=1000;input.required=!unsent;
-  input.placeholder=unsent?'Add to your reply (optional)':e.fyi||e.kind==='again'?'Reply (optional)':'Your answer';
+  input.placeholder=unsent?'Add to your reply (optional)':e.fyi||e.kind==='again'?'Reply (optional)':e.kind==='note'?'Decide, or say what an agent should do':'Your answer';
   input.setAttribute('aria-label','Reply');
   input.oninput=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight+2,220)+'px';};
   input.onkeydown=ev=>{if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey)){ev.preventDefault();form.requestSubmit();}};
@@ -798,6 +822,9 @@ function agentReplyForm(e,{request,field='',button='go-a',preview=false,ready=()
   const explain=()=>{
     const p=preview?{text:'Sample only. Nothing is sent.'}:agentReplyPlan(e,agentJotKey());
     plan.replaceChildren(el('span','',p.text));plan.classList.toggle('warn-a',!!p.connect);
+    if(e.kind==='note'&&!preview){
+      const keep=el('button','link-a','Only add it to the jot');keep.type='button';keep.onclick=()=>deliver(true);plan.append(' ',keep);
+    }
     if(!p.connect)return;
     const b=el('button','link-a','Connect');b.type='button';b.onclick=()=>connect(false);plan.append(' ',b);
   };
@@ -852,11 +879,66 @@ async function dismissAgentMessage(e,request){
     headers:{'Content-Type':'application/json'},body:JSON.stringify({tags,editor:'user'})});
 }
 
+// Done with it: whatever was still open on the jot ends here.
+async function closeAgentItem(e,request){
+  const over=['notify','notify:seen','replied','reply:loom','agent:working','tbd','status:needs-input','status:unprocessed','status:done'],tags=(e.jot.tags||[]);
+  const next=tags.filter(t=>!over.includes(t)&&!t.startsWith('handoff:')).concat(tags.some(t=>over.includes(t))?['notify:seen']:[],'status:done');
+  return request('/jots/'+e.id+'?expect_updated='+(e.jot.updated||e.jot.id),{method:'PATCH',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({tags:next,editor:'user'})});
+}
+
+// HEALTH, from the status feed of a home dashboard: what is wrong with each computer, and how it is doing.
+// Found by the computer's name, a part of it, or its kind, since a dashboard may just call it "nas".
+function agentHealth(feed,names,kinds,now){
+  const out=new Map(),list=x=>Array.isArray(x)?x:[],secs=now/1000;
+  const size=n=>n>=1e12?(n/1e12).toFixed(1)+' TB':Math.round(n/1e9)+' GB';
+  const of=host=>{
+    const id=String(host||'').toLowerCase(),all=names.map(n=>n.toLowerCase()),alike=all.filter(n=>kinds.get(n)===id);
+    const key=all.includes(id)?id:all.find(n=>id.length>2&&n.includes(id))||(alike.length===1?alike[0]:id);
+    if(!out.has(key))out.set(key,{problems:[],facts:[],links:[],up:0});
+    return out.get(key);
+  };
+  if(!feed||typeof feed!=='object')return out;
+  const late=(at,every)=>at&&secs-at>every*4;
+  if(late(feed.generated,feed.interval_s||600)){out.stale=(secs-feed.generated)*1000;return out;}
+  for(const c of list(feed.checks)){
+    const h=of(c.host);
+    if(c.ok)h.up++;else h.problems.push(c.name+' is down'+(c.detail?' ('+c.detail+')':''));
+    if(c.link)h.links.push({name:c.name,url:c.link,ok:!!c.ok});
+  }
+  const volume=(h,v)=>{
+    if(!v.size||h.facts.some(f=>f.name===(v.mount||v.label)))return;
+    const part=v.used/v.size;
+    h.facts.push({name:v.mount||v.label,value:size(v.size-v.used)+' free',part});
+    if(part>.92)h.problems.push((v.mount||v.label)+' is '+Math.round(part*100)+'% full');
+    if(v.health&&v.health!=='Healthy')h.problems.push((v.mount||v.label)+' reports '+v.health);
+  };
+  for(const v of list(feed.storage))volume(of(v.host),v);
+  for(const [name,x] of Object.entries(feed.hosts||{})){
+    const h=of(name);
+    if(late(x.at,900)){h.problems.push('No status report for '+agentDuration((secs-x.at)*1000));continue;}
+    if(x.cpu_temp)h.facts.push({name:'Processor',value:Math.round(x.cpu_temp)+' °C'});
+    if(x.mem?.total)h.facts.push({name:'Memory',value:size(x.mem.available)+' free',part:1-x.mem.available/x.mem.total});
+    if(x.uptime_s)h.facts.push({name:'Running for',value:agentDuration(x.uptime_s*1000)});
+    for(const v of list(x.volumes))volume(h,v);
+    for(const d of list(x.smart))if(d.passed===false||d.media_errors>0)h.problems.push('Drive '+(d.model||d.dev)+(d.passed===false?' is failing':' has '+d.media_errors+' media errors'));
+    for(const u of list(x.units))if(u.active!=='active')h.problems.push(u.name+' is '+u.active);
+  }
+  for(const b of list(feed.backups)){
+    const h=of(b.host);
+    if(!b.ok)h.problems.push(b.name+' failed'+(b.detail?' ('+b.detail+')':''));
+    else if(b.last&&b.every_h&&secs-b.last>b.every_h*5400)h.problems.push(b.name+' is overdue');
+  }
+  return out;
+}
+// Where that feed is, named in the inventory jot: a page that passes it on with postMessage.
+const agentFeedUrl=inventory=>inventory.match(/^\W*status feed:?\W*(https?:\/\/[^\s)>*]+)/im)?.[1]||'';
+
 // The projects on the map as a list: one row each, whatever number of markers it has.
-function agentFleet(tasks){
+function agentFleet(tasks,decisions=[]){
   const rows=new Map();
   for(const p of tasks){
-    const stuck=!!agentStuck(p),waits=['yours','read'].includes(p.stage),s=p.stage;
+    const stuck=!!agentStuck(p),waits=p.stage==='yours',s=p.stage;
     const [rank,text]=stuck?[0,'Stuck, needs you']:waits?[0,'Needs your answer']:s==='running'?[1,'Running on '+p.place]:
       s==='queued'?[2,'Waiting for an agent'+(p.to?' on '+p.to:'')]:s==='handoff'?[2,'On its way to '+p.place]:
       s==='passed'?[2,'Left for another agent']:[3,'Quiet'+(p.place==='You'?'':' on '+p.place)];
@@ -865,6 +947,10 @@ function agentFleet(tasks){
     if(rank<r.rank)Object.assign(r,{rank,item:p});
     const color=stuck?agentStageColors.stalled:agentStageColors[s];
     if(!r.lines.some(l=>l.text===text))r.lines.push({rank,text,color});
+  }
+  for(const [family,r] of rows){
+    const n=decisions.filter(d=>d.tag===family).length;
+    if(n)r.lines.push({rank:4,text:n+(n===1?' decision':' decisions')+' for you',color:'#c9b8ff'});
   }
   for(const r of rows.values())r.lines.sort((a,b)=>a.rank-b.rank);
   return [...rows.values()].sort((a,b)=>a.rank-b.rank||b.item.t-a.item.t);
@@ -877,6 +963,8 @@ function viewAgents(target,inboxOnly=false){
   if(inboxOnly)root.classList.add('inbox-only-a');
   root.innerHTML=`
     <div class="bar-a row-a">
+      <button class="ask-a" data-help="Everything that needs you, in one list. Answer or close each one there."></button>
+      <button class="gear-a" title="Devices" data-help="Choose which devices the map draws, and see how they are doing."></button>
       <span class="mode-a" role="status">Connecting</span><span class="grow-a"></span>
       <button class="icon-a preview-a"></button><button class="icon-a audio-a"></button>
       <button class="icon-a pause-a"></button><button class="icon-a past-a" title="History" aria-label="History" data-help="A timeline and a list of everything the agents did.">${icon('time')}</button>
@@ -912,6 +1000,8 @@ function viewAgents(target,inboxOnly=false){
   let disposed=false,paused=false,loading=false,live=false,now=base,offset=0,selected='',model,chosen=null;
   let epoch=0,after=0,serial=0,raw=[],pending=[],runs=[],triage=0,historyEnabled=true,ctx,tries=0;
   let hosts=new Map(),kinds=new Map(),answers=[],threadJots=[],todos=[],hits=[],names=[],sheet=null,over=null,known=new Map(),was=null,peek=null,fleetSig='';
+  let owed=[],feed=null,feedUrl='',health=new Map(),drawn={};
+  try{drawn=JSON.parse(localStorage.getItem('loom-map-devices')||'{}')||{};}catch{}
   let keyOpen=!inboxOnly;
   try{keyOpen=(localStorage.getItem('loom-map-key')??(inboxOnly?'0':'1'))==='1';}catch{}
   const order=new Map(),resolved=new Set();
@@ -959,14 +1049,23 @@ function viewAgents(target,inboxOnly=false){
   // THE PANEL: whatever is under the pointer, else what is open, else how to use the map.
   function info(){
     if(!model)return;
-    const h=over||sheet,d=h?.help?{name:h.help[0],what:h.help[1],state:'',act:''}:h?agentDescribe(h,now,model.inbox):
-      {...agentDescribe({kind:'you'},now,model.inbox),name:'Aether',
+    const h=over||sheet,d=h?.help?{name:h.help[0],what:h.help[1],state:'',act:''}:h?agentDescribe(h,now,model.inbox,model.decisions):
+      {...agentDescribe({kind:'you'},now,model.inbox,model.decisions),name:'Aether',
         what:matchMedia('(hover:none)').matches?'Tap anything to see what it is. Drag sideways to turn the map.':'Point at anything to see what it is, click to open it, drag to turn the map.'};
     find('.info-a').classList.toggle('need-a',!!d.need);
+    const need=inboxFor(e=>!e.fyi).length,later=model.decisions.length,ask=find('.ask-a'),bad=[...health.values()].reduce((n,h)=>n+h.problems.length,0);
+    ask.textContent=need?need+' waiting on you':later?'Nothing waiting · '+later+(later===1?' decision':' decisions'):'Nothing waiting on you';
+    ask.classList.toggle('go-a',!!need);ask.title=ask.textContent;
+    const gear=find('.gear-a');gear.textContent='Devices'+(bad?' · '+bad+(bad===1?' problem':' problems'):'');gear.classList.toggle('bad-a',!!bad);
     for(const [cls,text] of [['b',d.name],['.act-a',d.act],['.what-a',d.what],['.state-a',d.state]]){
       const n=find('.info-a '+cls);if(n.textContent!==text)n.textContent=text;n.title=text;
     }
   }
+  const openYou=()=>{sheet={kind:'you'};over=null;renderSheet();};
+  find('.ask-a').onclick=openYou;
+  find('.gear-a').onclick=()=>{if(sheet?.kind==='devices'){closeSheet();return;}sheet={kind:'devices'};over=null;renderSheet();};
+  // The panel goes where its "needs you" points.
+  find('.info-a').onclick=()=>{if(!sheet&&find('.info-a').classList.contains('need-a'))openYou();};
   function look(ev){
     const g=ev.target.closest('.space-a [data-k]'),b=ev.target.closest('[data-help]'),row=ev.target.closest('.fleet-a [data-family]');
     const next=g?hits[+g.dataset.k]:row?{kind:'task',item:fleet.get(row.dataset.family)}:b?{help:[b.title,b.dataset.help]}:null;
@@ -1070,6 +1169,87 @@ function viewAgents(target,inboxOnly=false){
     b.setAttribute('aria-expanded','false');
     return {button:b,box};
   }
+  // Ends an item for good. The jot is read again first, so nothing written meanwhile is lost.
+  function closeButton(jot,done){
+    const b=textButton('Mark done',async()=>{
+      b.disabled=true;
+      try{
+        if(!pref.preview)await closeAgentItem({id:jot.id,jot:await api('/jots/'+jot.id)},api);
+        done('Marked done');
+      }catch(err){note(err.status===409?'This changed just now. Try again.':err.message);b.disabled=false;}
+    });
+    b.title='Nothing more is needed on this';
+    return b;
+  }
+  // A to-do left for you: one line until it is opened, then what it wants and a box to answer.
+  const decisionsFor=test=>model.decisions.filter(d=>test(d)&&!resolved.has('d'+d.id+'-'+d.revision));
+  function decision(d){
+    const box=el('article','due-a'),b=el('button','jot-row-a'),body=el('div','due-body-a');
+    body.hidden=true;b.type='button';b.setAttribute('aria-expanded','false');
+    b.append(el('span','grow-a',d.jot.summary||d.jot.name||'Jot '+d.id),age(d.t));
+    b.onclick=async()=>{
+      const open=body.hidden;
+      body.hidden=!open;b.setAttribute('aria-expanded',open);
+      if(!open||body.childNodes.length)return;
+      body.append(el('div','sub-a','Loading…'));
+      let j=d.jot;
+      if(!pref.preview)try{j=await api('/jots/'+d.id);}catch(err){body.replaceChildren();body.hidden=true;b.setAttribute('aria-expanded','false');note(err.message);return;}
+      const gone=text=>{resolved.add('d'+d.id+'-'+d.revision);box.remove();note(text);tries=4;poll();};
+      const e=agentReplyTarget(j),row=el('div','row-a acts-a'),back=pref.preview?null:background({jot:j});
+      body.replaceChildren(prose(agentNextStep(j.text)||'No details.','said-a'));
+      if(e)body.append(agentReplyForm(e,{request:api,preview:pref.preview,onSent:gone,onFail:err=>note(err.message)}));
+      if(back)row.append(back.button);
+      if(!pref.preview)row.append(textButton('Open jot',()=>openJotById(d.id)));
+      row.append(closeButton(j,gone));body.append(row);
+      if(back)body.append(back.box);
+    };
+    box.append(b,body);
+    return box;
+  }
+  function decisionList(list,most=6){
+    const box=el('div','jots-a');
+    if(!list.length)return box;
+    box.append(el('div','jots-head-a','Your decisions, no hurry'),...list.slice(0,most).map(decision));
+    if(list.length>most){
+      const more=textButton('Show all '+list.length,()=>{more.setAttribute('aria-expanded','true');more.hidden=true;box.append(...list.slice(most).map(decision));});
+      box.append(more);
+    }
+    return box;
+  }
+  // A conversation that waits for nothing can still be picked up again.
+  function talk(th){
+    const box=el('article','msg-a'),row=el('div','row-a acts-a'),e=th.jot&&agentReplyTarget(th.jot);
+    box.append(taskBody(th));
+    if(e&&agentStarts(e)){
+      const b=textButton('Reply',()=>{
+        b.setAttribute('aria-expanded','true');b.hidden=true;
+        const form=agentReplyForm(e,{request:api,preview:pref.preview,onFail:err=>note(err.message),onSent:text=>{form.remove();b.setAttribute('aria-expanded','false');note(text);tries=4;poll();}});
+        box.insertBefore(form,row);form.querySelector('textarea').focus();
+      });
+      row.append(b);
+    }
+    if(!pref.preview)row.append(textButton('Open jot',()=>openJotById(th.id)));
+    if(row.childNodes.length)box.append(row);
+    return box;
+  }
+  // How a computer is doing, from the status feed.
+  function healthBox(h){
+    const box=el('div','health-a');
+    for(const p of h.problems)box.append(el('div','reason-a',p));
+    for(const f of h.facts){
+      const row=el('div','fact-a');row.append(el('span','cut-a',f.name));
+      const bar=el('i','');if(f.part!=null){bar.className='bar-of-a'+(f.part>.92?' full-a':'');bar.style.setProperty('--p',Math.round(f.part*100)+'%');}
+      row.append(bar,el('span','',f.value));box.append(row);
+    }
+    if(h.links.length){
+      const row=el('div','links-a');
+      for(const l of h.links)if(/^https?:\/\//i.test(l.url)){
+        const a=el('a',l.ok?'':'down-a',l.name);a.href=l.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a);
+      }
+      box.append(row);
+    }
+    return box;
+  }
   function message(e){
     const box=el('article','msg-a'+(e.fyi?' fyi-a':'')+(e.kind==='stuck'?' stuck-a':''));
     const key=e.kind==='stuck'?'s'+e.id+'-'+e.thread.stage:e.jot?'j'+e.id+'-'+e.revision:e.reply_name;
@@ -1077,9 +1257,10 @@ function viewAgents(target,inboxOnly=false){
       box.append(taskBody(e.thread,false));
       // Whatever a reply can move on is moved on from here.
       const to=e.thread.jot&&agentReplyTarget(e.thread.jot);
-      if(to&&agentStarts(to))box.append(agentReplyForm(to,{request:api,preview:pref.preview,onFail:err=>note(err.message),
-        onSent:text=>{resolved.add(key);box.remove();note(text);tries=4;poll();}}));
-      const row=el('div','row-a acts-a');row.append(el('span','grow-a'));
+      const gone=text=>{resolved.add(key);box.remove();note(text);tries=4;poll();};
+      if(to&&agentStarts(to))box.append(agentReplyForm(to,{request:api,preview:pref.preview,onFail:err=>note(err.message),onSent:gone}));
+      const row=el('div','row-a acts-a');
+      row.append(closeButton(e.thread.jot,gone));
       if(!pref.preview)row.append(textButton('Open jot',()=>openJotById(e.id)));
       box.append(row);
       return box;
@@ -1102,11 +1283,11 @@ function viewAgents(target,inboxOnly=false){
         ok.disabled=true;
         try{
           if(!pref.preview)await dismissAgentMessage(e,api);
-          finish('Marked as read');
+          finish('Got it. Nothing more waits on this.');
         }catch(err){note(err.status===409?'This message changed. Look again.':err.message);ok.disabled=false;}
       });
       acts.append(ok);
-    }
+    }else if(e.jot)acts.append(closeButton(e.jot,finish));
     if(acts.childNodes.length)box.append(acts);
     if(back)box.append(back.box);
     return box;
@@ -1187,15 +1368,35 @@ function viewAgents(target,inboxOnly=false){
     hidePeek();
     pane.classList.remove('wide-a');
     const {kind,item}=sheet,body=document.createDocumentFragment();
-    if(kind==='you'||item.phone){
+    if(kind==='devices'){
+      const all=[...scene.all].sort((a,b)=>(b.problems.length>0)-(a.problems.length>0)||b.drawn-a.drawn||a.name.localeCompare(b.name));
+      body.append(head('<svg viewBox="0 0 24 24">'+agentGlyphs.desktop+'</svg>','Devices','Ticked ones are on the map','#7ff0ff'));
+      for(const b of all){
+        const row=el('div','row-a device-row-a'),tick=el('input'),name=el('button','jot-row-a'),text=el('span','grow-a'),h=health.get(b.key);
+        tick.type='checkbox';tick.checked=b.drawn;tick.setAttribute('aria-label','Draw '+b.name+' on the map');
+        tick.onchange=()=>{
+          drawn={...drawn,[b.key]:tick.checked};
+          try{localStorage.setItem('loom-map-devices',JSON.stringify(drawn));}catch{}
+          drawSky();
+        };
+        const say=b.problems.length?b.problems.length+(b.problems.length===1?' problem':' problems'):h?(h.up?h.up+(h.up===1?' service up':' services up'):'Healthy'):agentKindNames[b.kind]||'';
+        text.append(el('b','cut-a',b.name),el('span','sub-a'+(b.problems.length?' bad-a':''),say));
+        name.type='button';name.append(text);name.onclick=()=>{sheet={kind:'station',item:b};renderSheet();};
+        row.append(tick,name);body.append(row);
+      }
+      if(health.stale)body.append(el('div','reason-a','The status feed is '+agentDuration(health.stale)+' old, so health is not shown.'));
+      body.append(el('div','sub-a','A project on a device that is not drawn is still in the project list. Devices no agent has used start unticked if they are network gear.'));
+    }else if(kind==='you'||item.phone){
       const list=inboxFor(()=>true),need=list.filter(e=>!e.fyi).length;
       body.append(head('<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>',
         need?need+' waiting on you':'Nothing waiting on you',list.length>need?(list.length-need)+' to read, no answer needed':'','#ffc575'));
       for(const e of list)body.append(message(e));
+      if(!item?.phone)body.append(decisionList(decisionsFor(()=>true)));
     }else if(kind==='station'){
       const s=item;
       body.append(head('<svg viewBox="0 0 24 24">'+(agentGlyphs[s.kind]||agentGlyphs.desktop)+'</svg>',s.name,
-        s.agents.length+' agent'+(s.agents.length===1?'':'s'),'#8fa9f0'));
+        s.agents.length?s.agents.length+' agent'+(s.agents.length===1?'':'s'):agentKindNames[s.kind]||'','#8fa9f0'));
+      const h=health.get(s.key);if(h)body.append(healthBox(h));
       for(const g of s.agents){
         const [st,text]=agentState(g,now),row=el('button','who-a '+st+'-a');
         const path=agentMarks[g.mark];
@@ -1232,9 +1433,11 @@ function viewAgents(target,inboxOnly=false){
     }else if(kind==='task'){
       const p=item,ids=new Set(p.threads.map(th=>th.id));
       body.append(head(taskMark(p),p.name,p.tag?'Project':'Task',p.look.color),taskState(p));
-      const msgs=inboxFor(e=>ids.has(e.id)||p.asks.some(a=>a.id?a.id===e.id:a.key===e.key&&a.task===e.task));
-      for(const e of msgs){body.append(message(e));ids.delete(e.id);}
-      for(const th of p.threads)if(ids.has(th.id)){const box=el('article','msg-a');box.append(taskBody(th));body.append(box);}
+      const mine=agentAsks(p,model.inbox);
+      for(const e of inboxFor(e=>mine.includes(e)))body.append(message(e));
+      for(const e of mine)ids.delete(e.id);
+      if(p.tag)body.append(decisionList(decisionsFor(d=>d.tag===p.tag),4));
+      for(const th of p.threads)if(ids.has(th.id))body.append(talk(th));
       body.append(jotList(p));
     }
     pane.replaceChildren(body);pane.hidden=false;
@@ -1248,6 +1451,8 @@ function viewAgents(target,inboxOnly=false){
   }
   // The same computer, agent or task in the latest model.
   function follow(h){
+    if(h.kind==='devices')return h;
+    if(h.kind==='station'){const b=scene?.all.find(b=>b.key===h.item.key);if(b&&!b.drawn)return {kind:'station',item:b};}
     const id=h=>h.kind==='you'?'':h.item.key;
     return hits.find(x=>x.kind===h.kind&&id(x)===id(h))||h.kind==='task'&&hits.find(x=>x.kind==='task'&&x.item.family===h.item.family)||h;
   }
@@ -1290,7 +1495,7 @@ function viewAgents(target,inboxOnly=false){
   const fleet=new Map(),space=find('.space-a'),reset=find('.reset-a'),painter=agentPainter(sky,find('.hits-a'));
   const calm=matchMedia('(prefers-reduced-motion:reduce)'),homeYaw=.35;
   let scene=null,cam=null,yaw=homeYaw,pitch=null,pointed=null,framed='',focus=[],drag=null,ticks=0,last=0,frame=0;
-  const topicOf=h=>h?.kind==='task'?{family:h.item.family}:h?.kind==='station'?{body:h.item.key}:h?.kind==='agent'?{body:h.item.device.toLowerCase()}:null;
+  const topicOf=h=>h?.kind==='devices'?null:h?.kind==='task'?{family:h.item.family}:h?.kind==='station'?{body:h.item.key}:h?.kind==='agent'?{body:h.item.device.toLowerCase()}:null;
   const level=()=>scene.phone?1.05:.5,room=()=>({right:sheet&&scene.W>760?394:0});
   // Pointing marks a topic after a moment, so crossing the list does not swing the map about.
   function spot(topic,turn=false){
@@ -1356,7 +1561,7 @@ function viewAgents(target,inboxOnly=false){
 
   // THE PROJECT LIST beside the map.
   function listFleet(){
-    const rows=agentFleet(model.tasks),box=find('.fleet-a'),next=JSON.stringify(rows.map(r=>[r.family,r.name,r.look.color,r.lines]));
+    const rows=agentFleet(model.tasks,model.decisions),box=find('.fleet-a'),next=JSON.stringify(rows.map(r=>[r.family,r.name,r.look.color,r.lines]));
     for(const r of rows)fleet.set(r.family,r.item);
     if(next===fleetSig)return;
     fleetSig=next;box.hidden=!rows.length;
@@ -1373,9 +1578,9 @@ function viewAgents(target,inboxOnly=false){
   }
   function drawSky(){
     const width=Math.round(space.clientWidth||root.clientWidth||800);
-    const out=agentSky(model,now,{width,kinds,order,names,was});
+    const out=agentSky(model,now,{width,kinds,order,names,was,health,show:drawn});
     hits=out.hits;
-    if(out.sig===scene?.sig)return;
+    if(out.sig===scene?.sig){scene.all=out.all;return;}
     if(pitch==null||scene&&scene.phone!==out.phone)pitch=out.phone?1.05:.5;
     scene=out;was=out.places;
     space.style.height=out.H+'px';
@@ -1475,7 +1680,8 @@ function viewAgents(target,inboxOnly=false){
     if(disposed)return;
     const all=raw.concat(runs);
     if(triage)all.push({at:triage,kind:'working',task:'triage',agent:'loom-triage',device:'Loom host',summary:'Processing jots'});
-    model=agentModel(all,now,pref.minutes,pending,hosts,answers,threadJots,todos,known);
+    model=agentModel(all,now,pref.minutes,pending,hosts,answers,threadJots,todos,known,owed);
+    health=pref.preview?new Map():agentHealth(feed,names,kinds,now);
     listFleet();
     drawSky();
     refreshSheet();
@@ -1496,7 +1702,7 @@ function viewAgents(target,inboxOnly=false){
       let fresh=[];
       if(pref.preview){
         now=Date.now();
-        ({raw,pending,threadJots,todos}=agentPreview(base,now,pref.sampleDevices));
+        ({raw,pending,threadJots,todos,owed}=agentPreview(base,now,pref.sampleDevices));
         fresh=raw.filter(e=>e.at/1000>previous);
       }else{
         const opts={signal:abort.signal},get=path=>api(path,opts);
@@ -1510,23 +1716,24 @@ function viewAgents(target,inboxOnly=false){
           const entries=typeof aclNow==='undefined'?[]:aclNow.entries;
           hosts=agentHosts(inventory?.text||'',origin,data.host,entries);
           kinds=agentKinds(inventory?.text||'');
+          watchFeed(agentFeedUrl(inventory?.text||''));
           names=[...new Set(hosts.values())];
           if(names.length>=3)pref.sampleDevices=[hosts.get('Loom host'),...names.filter(n=>n!==hosts.get('Loom host'))].slice(0,3);
         }
         const update=reset||++tries%5===0||data.events.some(e=>e.seq)||triage!==data.triage_start;
         if(update){
           // Tasks also need jots an agent holds or a reply waits on, and todos agents filed for others.
-          // Only its tags say whether a jot whose message was read is finished, or still owed an answer.
-          const [tr,replied,held,working,filed,seen,...sets]=await Promise.all([get('/triage/runs?limit=100'),get('/jots?brief=1&tag=agent:answer&limit=1024'),
+          // A conversation whose message was read is still loaded, so that it can be picked up again.
+          const [tr,replied,held,working,filed,seen,mine,...sets]=await Promise.all([get('/triage/runs?limit=100'),get('/jots?brief=1&tag=agent:answer&limit=1024'),
             get('/jots?brief=1&limit=200&tag=replied'),get('/jots?limit=200&tag=agent%3Aworking'),
             get('/jots?brief=1&limit=200&tag=for%3Aagent&not_tag=status%3Adone'),
-            get('/jots?brief=1&limit=200&tag=notify%3Aseen'),...['notify','tbd','status:needs-input']
+            get('/jots?brief=1&limit=200&tag=notify%3Aseen'),get('/jots?brief=1&limit=200&tag=for%3Ahuman&not_tag=status%3Adone'),...['notify','tbd','status:needs-input']
             .map(tag=>get('/jots?limit=200&tag='+encodeURIComponent(tag)))]);
           if(disposed||paused)return;
           answers=replied.jots;
           pending=Array.from(new Map(sets.flatMap(s=>s.jots).map(j=>[j.id,j])).values());
-          threadJots=Array.from(new Map(seen.jots.filter(j=>['status:done','for:human'].some(t=>j.tags.includes(t))).concat(sets[0].jots,held.jots,working.jots).map(j=>[j.id,j])).values());
-          todos=filed.jots;
+          threadJots=Array.from(new Map(seen.jots.concat(sets[0].jots,held.jots,working.jots).map(j=>[j.id,j])).values());
+          todos=filed.jots;owed=mine.jots;
           runs=tr.runs.map(r=>({at:r.at,agent:'loom-triage',device:'Loom host',kind:r.success?'triage':'error',
             duration_us:r.duration_ms?r.duration_ms*1000:null,summary:r.trigger||'Triage'}));
         }
@@ -1549,6 +1756,20 @@ function viewAgents(target,inboxOnly=false){
       controls();
     }finally{loading=false;}
   }
+  // The feed belongs to another site, so a hidden page from there passes it on. Only that page is heard.
+  function watchFeed(url){
+    if(url===feedUrl)return;
+    feedUrl=url;feed=null;root.querySelector('.feed-a')?.remove();
+    if(!url)return;
+    const frame=el('iframe','feed-a');frame.hidden=true;frame.title='Status feed';
+    frame.setAttribute('sandbox','allow-scripts allow-same-origin');frame.referrerPolicy='origin';frame.src=url;root.append(frame);
+  }
+  const onFeed=ev=>{
+    const frame=root.querySelector('.feed-a');
+    if(!frame||ev.source!==frame.contentWindow||ev.origin!==new URL(feedUrl).origin||!ev.data?.checks)return;
+    feed=ev.data;if(live&&!paused)paint();
+  };
+  addEventListener('message',onFeed);
   const timer=setInterval(poll,pref.preview?1000:3000);
   const clock=setInterval(()=>{
     if(disposed||paused||!live||document.hidden||!error.hidden)return;
@@ -1560,7 +1781,7 @@ function viewAgents(target,inboxOnly=false){
   document.addEventListener('visibilitychange',poll);
   stopAgents=()=>{
     disposed=true;cancelAnimationFrame(frame);clearTimeout(spot.timer);clearInterval(timer);clearInterval(clock);abort.abort();watch.disconnect();
-    document.removeEventListener('visibilitychange',poll);
+    document.removeEventListener('visibilitychange',poll);removeEventListener('message',onFeed);
     if(ctx)ctx.close();
   };
   pref.sound=false;
