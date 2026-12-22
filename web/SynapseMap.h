@@ -287,7 +287,7 @@ const agentRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 
 // THE PAINTER draws a scene on the canvas and lays an unseen button over each thing that can be opened.
 function agentPainter(canvas,layer){
-  const ctx=canvas.getContext('2d'),globes=new Map(),pictures=new Map(),labels=new Map();
+  const ctx=canvas.getContext('2d'),globes=new Map(),pictures=new Map(),labels=new Map(),lags=new Map();
   let scene=null,buttons=[],family='',body=null,lit=null;
   const stars=Array.from({length:460},(_,i)=>{
     const y=1-2*(i+.5)/460,a=i*2.39996+Math.sin(i*12.9)*3,r=Math.sqrt(1-y*y),m=Math.abs(Math.sin(i*78.233)*43758.5)%1;
@@ -541,7 +541,14 @@ function agentPainter(canvas,layer){
       for(const l of scene?.legs||[])for(const p of l.seen||[]){const d=Math.hypot(p.x-x,p.y-y);if(d<least){least=d;best=l;}}
       return best?best.k:null;
     },
-    draw(c,ms,dt){
+    // k is what is pointed at. It and everything circling with it run at a quarter of the speed: each
+    // place has a clock that falls behind, so nothing jumps when the pointer leaves.
+    draw(c,ms,dt,k=-1){
+      const placeOf=t=>t.flying?'fly '+t.p.key:t.home.key,own=key=>ms-(lags.get(key)||0);
+      if(k>=0){
+        const token=scene.tokens.find(t=>t.k===k),b=[scene.sun,...scene.bodies].find(b=>b.k===k||(b.shown||[]).some(g=>g.k===k)),key=token?placeOf(token):b?.key;
+        if(key)lags.set(key,(lags.get(key)||0)+dt*.75);
+      }
       const q=canvas.width/scene.W,{W,H,grow}=scene;
       ctx.setTransform(q,0,0,q,0,0);ctx.clearRect(0,0,W,H);
       const cy=Math.cos(c.yaw),sy=Math.sin(c.yaw),cp=Math.cos(c.pitch),sp=Math.sin(c.pitch);
@@ -573,11 +580,12 @@ function agentPainter(canvas,layer){
       for(const b of [scene.sun,...scene.bodies]){
         const p=agentProject(c,b.x,b.y,b.z);
         spots.set(b.key,{p,b});
-        items.push({near:p.near,b,run:()=>b.you?drawSun(c,b,p,ms):drawBody(c,b,p,ms)});
+        items.push({near:p.near,b,run:()=>b.you?drawSun(c,b,p,own(b.key)):drawBody(c,b,p,own(b.key))});
         place(b.k,p.x,p.y,Math.max(14,b.r*p.s),2+Math.round((p.near+600)/10));
       }
       for(const t of scene.tokens){
-        let at=agentTokenAt(t,ms);
+        const mine=own(placeOf(t));
+        let at=agentTokenAt(t,mine);
         if(t.once){
           t.began??=ms;
           const u=(ms-t.began)/3200;
@@ -586,7 +594,7 @@ function agentPainter(canvas,layer){
         }
         const p=agentProject(c,...at);
         t.size=Math.max(10,Math.min(16,(t.p.stage==='done'?10:12.5)*Math.sqrt(p.s*grow)));
-        items.push({near:p.near,run:()=>drawToken(t,p,ms)});
+        items.push({near:p.near,run:()=>drawToken(t,p,mine)});
         const h=spots.get(t.home.key),hid=!t.flying&&h&&p.near<h.p.near&&Math.hypot(p.x-h.p.x,p.y-h.p.y)<t.home.r*h.p.s*.8;
         place(t.k,p.x,p.y,t.size+4,200+Math.round((p.near+600)/10),!hid);
       }

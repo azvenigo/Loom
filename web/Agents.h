@@ -1272,8 +1272,8 @@ function viewAgents(target,inboxOnly=false){
       ()=>{wait.textContent='Could not load more jots.';});
     return box;
   }
-  // THE HOVER CARD: a project's state and jots beside its marker. Everything holds still while it is
-  // open, so a moving marker can be pointed at and the card can be reached.
+  // THE HOVER CARD: a project's state and jots beside its marker. The view holds still while it is
+  // open and the marker slows down, so that it can be pointed at and the card can be reached.
   function hidePeek(){
     if(!peek)return;
     clearTimeout(peek.timer);peek=null;card.hidden=true;card.replaceChildren();
@@ -1465,7 +1465,7 @@ function viewAgents(target,inboxOnly=false){
     if(!scene||dt<(calm.matches&&!drag?250:24))return;
     last=t;
     const zooming=t-wheeled<700;
-    if(!calm.matches&&!peek)ticks+=dt;
+    if(!calm.matches)ticks+=dt;
     const goal=agentHold(natural(),lens);
     if(!cam||calm.matches)cam=goal;
     else if(!peek||zooming){
@@ -1473,7 +1473,8 @@ function viewAgents(target,inboxOnly=false){
       goal.yaw=cam.yaw+Math.atan2(Math.sin(goal.yaw-cam.yaw),Math.cos(goal.yaw-cam.yaw));
       for(const n in goal)cam[n]+=(goal[n]-cam[n])*k;
     }
-    painter.draw(cam,ticks,dt);
+    const held=calm.matches?-1:peek?hits.findIndex(h=>h.item?.key===peek.id):hits.indexOf(over);
+    painter.draw(cam,ticks,dt,held);
   }
   space.onpointerdown=ev=>{if(ev.button===0)drag={id:ev.pointerId,x:ev.clientX,y:ev.clientY,yaw,pitch,moved:false};};
   space.onpointermove=ev=>{
