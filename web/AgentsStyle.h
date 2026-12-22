@@ -1,6 +1,8 @@
 R"AGENTS(
 /* A chart of space: computers as planets, stations and ships round you, and the routes projects take between them. */
 #list:has(.ag){background:radial-gradient(ellipse at 50% 0,#1a1f4a,transparent 60%),#070b18;padding:18px 24px 20px;display:flex;flex-direction:column}
+/* The page's wrapper is centered and capped. Here it spans the window and hands its height on. */
+#list>.contentwrap:has(>.ag){flex:1 0 auto;width:100%;max-width:none;display:flex;flex-direction:column}
 #side{overflow-y:auto}
 /* The map and its key are always night. What surrounds them follows the theme, see the end. */
 .ag,.ag .stage-a,.ag .legend-a{--edge:#26335a;--muted:#9daec7;--mint:#58f2c8;--gold:#ffc575;--cyan:#6adfff;--rose:#ff8da0;
